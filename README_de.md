@@ -30,12 +30,13 @@ Diese Version wurde mit ChatGPT erstellt. Sie basiert auf meiner IPFire API.
   - [Phase 6 – Monitoring und Ereignisse](#phase-6--monitoring-und-ereignisse)
   - [Phase 7 – IPFire-Integration](#phase-7--ipfire-integration)
   - [Phase 8 – Künftige Kompatibilität](#phase-8--künftige-kompatibilität)
+  - [Langfristiger IPFire-Funktionsumfang](#langfristiger-ipfire-funktionsumfang)
 - [Hinweise zur Entwicklung](#hinweise-zur-entwicklung)
 - [Lizenz](#lizenz)
 
 ## Projektziele
 
-Die Zielsetzung dieses Projekts ist eine modulare API für IPFire, sie soll eine dauerhafte Zwei-Wege-Kommunikation zwischen IPFire und externen Clients ermöglichen.
+API v2 soll eine allgemeine Schnittstelle für IPFire sein. Langfristig sollen externe Clients alle Standardeinstellungen, verfügbaren Informationen und Protokolle einer Standardinstallation abrufen und die Standardeinstellungen verwalten können. Die dauerhafte Zwei-Wege-Verbindung ermöglicht auch den Empfang von Ereignissen.
 
 Folgende Anforderungen sollen mit dieser Imlementierung erfüllt werden:
 
@@ -46,7 +47,7 @@ Folgende Anforderungen sollen mit dieser Imlementierung erfüllt werden:
 - Sichere WebSocket-Verbindungen (WSS) bereitstellen.
 - Mehrere Clients gleichzeitig unterstützen.
 - JSON für Anfragen, Antworten und Ereignisse verwenden.
-- Monitoring und später ausgewählte Verwaltungsfunktionen unterstützen.
+- Monitoring und Verwaltungsfunktionen schrittweise ergänzen.
 - Unabhängig von der bestehenden IPFire API v1 bleiben.
 
 Die Entwicklung erfolgt schrittweise. Getestet wird auf einer echten IPFire-Installation.
@@ -66,10 +67,12 @@ IPFire-API-v2/
 │   ├── ipfire-api-clients.pl
 │   └── ipfire-api-daemon.pl
 ├── cgi-bin/
+│   ├── api-admin.cgi
 │   └── api.cgi
 ├── deploy/
 │   └── ipfire/
 │       ├── EX-ipfire-api-v2.menu
+│       ├── install.sh
 │       └── ipfire-api-v2
 ├── docs/
 │   └── images/
@@ -89,11 +92,17 @@ IPFire-API-v2/
 │           ├── Auth.pm
 │           ├── Client.pm
 │           ├── Config.pm
+│           ├── DHCP.pm
+│           ├── NetworkConfig.pm
 │           ├── NetworkPolicy.pm
 │           ├── NetworkSettings.pm
+│           ├── Pakfire.pm
 │           ├── Protocol.pm
+│           ├── Red.pm
 │           ├── RequestLimit.pm
 │           ├── Server.pm
+│           ├── Services.pm
+│           ├── Smart.pm
 │           ├── System.pm
 │           └── WebSocket.pm
 ├── t/ – Automatisierte Tests und Skript für den API-Kurztest
@@ -180,33 +189,11 @@ Der Daemon prüft die Quell-IP-Adresse jeder TCP-Verbindung vor dem TLS-Handshak
 
 ### API-Verwaltungsseite verwenden
 
-`/cgi-bin/api.cgi` liefert weiterhin JSON für HA-IPFire. Die Antwort enthält die von HA-IPFire gelesenen Daten. Die vorhandenen Anfragen zum Verbinden, Trennen, Aktualisieren und Neustarten verwenden weiterhin ihre bisherigen API-Header. In der angemeldeten IPFire-WebGUI unter **Dienste → IPFire API v2** lassen sich API-v2-Clients und erlaubte Netze verwalten. Die Seite ist direkt unter `/cgi-bin/api.cgi?view=admin` erreichbar. Den Token eines neuen Clients kopieren, wenn er angezeigt wird.
+`/cgi-bin/api.cgi` liefert weiterhin JSON für HA-IPFire. Die Antwort enthält die von HA-IPFire gelesenen Daten. Die vorhandenen Anfragen zum Verbinden, Trennen, Aktualisieren und Neustarten verwenden weiterhin ihre bisherigen API-Header. In der angemeldeten IPFire-WebGUI unter **Dienste → IPFire API v2** lassen sich API-v2-Clients und erlaubte Netze verwalten. Die Seite ist direkt unter `/cgi-bin/api-admin.cgi` erreichbar. Den Token eines neuen Clients kopieren, wenn er angezeigt wird.
 
-Den Menüeintrag aus dem Projektverzeichnis als `root` installieren.
+Das Installationsskript im nächsten Abschnitt richtet den Menüeintrag und das Init-Skript ein. Unter **API daemon** ändern **Start** und **Stop** den aktuellen Betriebszustand. **Start at system boot** steuert den nächsten Systemstart. Der Verwaltungsdienst läuft weiter, sodass sich die API auch im gestoppten Zustand starten und konfigurieren lässt.
 
-```sh
-install -o root -g root -m 0644 deploy/ipfire/EX-ipfire-api-v2.menu /var/ipfire/menu.d/EX-ipfire-api-v2.menu
-```
-
-Für die Bedienelemente unter **API daemon** das Init-Skript und die Startlinks wie unten beschrieben installieren. **Start** und **Stop** ändern den aktuellen Betriebszustand. **Start at system boot** steuert unabhängig davon den nächsten Systemstart. Der Verwaltungsdienst läuft weiter, sodass sich die API auch im gestoppten Zustand starten und konfigurieren lässt.
-
-Eine vorhandene Datei `/srv/web/ipfire/cgi-bin/api.cgi` sichern. Vor der Installation der aktualisierten CGI-Datei die Perl-Module der WebGUI unter `/usr/local/lib/API/` installieren. Die folgenden Befehle als `root` im Projektverzeichnis ausführen.
-
-```sh
-install -d -o root -g root -m 0755 /usr/local/lib/API
-install -o root -g root -m 0644 \
-  lib/IPFire/API/AdminPage.pm lib/IPFire/API/AdminProtocol.pm lib/IPFire/API/Config.pm \
-  /usr/local/lib/API/
-install -o root -g root -m 0755 cgi-bin/api.cgi /srv/web/ipfire/cgi-bin/api.cgi
-```
-
-Den lokalen Verwaltungsdienst aus dem Projektverzeichnis starten und als Argument den Apache-Benutzer aus `/etc/httpd/conf/uid.conf` übergeben.
-
-```sh
-perl bin/ipfire-api-admin.pl nobody
-```
-
-Den Verwaltungsdienst und den TLS-Daemon unter demselben lokalen Benutzerkonto ausführen. Der Verwaltungsdienst prüft, ob die Gegenstelle am Unix-Socket dem angegebenen WebGUI-Benutzer entspricht. Er nutzt dasselbe private Client-Verzeichnis wie der Daemon. Während der Nutzung der Seite muss der Verwaltungsdienst laufen.
+Der Verwaltungsdienst prüft, ob die Gegenstelle am Unix-Socket dem WebGUI-Benutzer entspricht. Er nutzt dasselbe private Client-Verzeichnis wie der Daemon.
 
 Unter **Network access** im Bereich **Allowed networks** die Zonen auswählen. Bei einer frischen Einrichtung ist GREEN vorausgewählt. ORANGE und BLUE stehen zur Auswahl, sofern sie eingerichtet sind. Für jede ausgewählte Zone wird ein Listener auf der IPFire-Adresse der jeweiligen Schnittstelle aktiviert. Er akzeptiert Verbindungen aus dem IPv4-Subnetz dieser Zone. Adresse und Subnetz stehen neben dem Kontrollkästchen.
 
@@ -216,16 +203,22 @@ Eine Änderung über die WebGUI ersetzt zuvor manuell gespeicherte Listener- und
 
 ### Beide Dienste auf IPFire automatisch starten
 
-Das SysV-Init-Skript startet den API-Daemon und den lokalen Verwaltungsdienst aus `/root/IPFire-API-v2`. Es liest den Apache-Benutzer aus `/etc/httpd/conf/uid.conf` und verwendet die Standardpfade des Projekts. Vor dem Wechsel zum Init-Skript die manuell gestarteten Instanzen in ihren jeweiligen Terminals mit Strg+C beenden.
+Das Installationsskript legt die Dienstprogramme und das Client-Werkzeug unter `/usr/local/sbin/` ab, alle Perl-Module unter `/usr/local/lib/API/` und die CGI-Dateien unter `/srv/web/ipfire/cgi-bin/`. Der relative Symlink `/usr/local/lib/IPFire/API -> ../API` stellt den Perl-Namensraum für die Dienste und die WebGUI bereit. Die installierten Programme laufen unabhängig vom Projektverzeichnis. Für die Client-Verwaltung auf der Kommandozeile steht `/usr/local/sbin/ipfire-api-clients.pl` zur Verfügung.
 
-Das Skript auf IPFire als `root` installieren und starten.
+Die Verzeichnisse `bin/`, `cgi-bin/`, `deploy/ipfire/` und `lib/` mit derselben relativen Struktur nach `/tmp/ipfire-api-v2-install/` auf IPFire kopieren. Das Skript `deploy/ipfire/install.sh` kommt dabei nach **`/tmp/ipfire-api-v2-install/deploy/ipfire/install.sh`**, neben `ipfire-api-v2` und `EX-ipfire-api-v2.menu`.
+
+Eine vorhandene `/srv/web/ipfire/cgi-bin/api.cgi` sichern. Manuell gestartete Prozesse in ihren Terminals mit Strg+C beenden. Bei einer bestehenden Installation zuerst die Prozesse mit dem bisherigen Init-Skript stoppen, bevor es ersetzt wird. Auf IPFire als `root` ausführen.
 
 ```sh
-cd /root/IPFire-API-v2 &&
-install -o root -g root -m 0755 deploy/ipfire/ipfire-api-v2 /etc/rc.d/init.d/ipfire-api-v2 &&
+cd /tmp/ipfire-api-v2-install &&
+test -r deploy/ipfire/install.sh &&
+{ [ ! -x /etc/rc.d/init.d/ipfire-api-v2 ] || /etc/rc.d/init.d/ipfire-api-v2 stop; } &&
+bash deploy/ipfire/install.sh &&
 /etc/rc.d/init.d/ipfire-api-v2 start &&
 /etc/rc.d/init.d/ipfire-api-v2 status
 ```
+
+Das Init-Skript liest den Apache-Benutzer aus `/etc/httpd/conf/uid.conf`. Die vorhandenen Clienteinträge und Netzwerkeinstellungen werden aus `/var/ipfire/` weiterverwendet. Das temporäre Verzeichnis dient nur zur Installation.
 
 Sobald beide Prozesse laufen, den automatischen Start nach der Netzwerkkonfiguration sowie das Stoppen beim Herunterfahren oder Neustart einrichten.
 
@@ -299,7 +292,66 @@ Die Antwort enthält dieselbe ID und ein `result`- oder `error`-Objekt, wie im f
 
 Fehler enthalten `code` und `message`. Hat die Anfrage keine gültige ID, lautet die Antwort-ID `null`. Aktuell sind die Fehlercodes `invalid_json`, `invalid_request`, `method_not_found`, `invalid_params`, `access_denied`, `rate_limited` und `internal_error` vorgesehen. Schlägt eine Methode intern fehl, enthält die Antwort weiterhin die Anfrage-ID. Der Client kann dieselbe Verbindung weiterverwenden.
 
-`{"id":"info-1","method":"system.info"}` liefert den Hostnamen, die IPFire-Version und die Zeit seit dem Systemstart in ganzen Sekunden. Die Felder heißen `hostname`, `ipfire_release` und `uptime_seconds`. Sind die Quellen für Version oder Laufzeit nicht verfügbar, lautet der jeweilige Wert `null`. Auch diese Methode nimmt keine Parameter entgegen.
+`{"id":"info-1","method":"system.info"}` liefert Systeminformationen. Die Methode erfordert die Rolle `monitoring` und nimmt keine Parameter entgegen.
+
+| Felder | Werte |
+| --- | --- |
+| `hostname`, `ipfire_release`, `uptime_seconds`, `kernel_version` | Hostname, IPFire-Version, ganze Sekunden seit dem Start und laufender Kernel |
+| `architecture`, `cpu_model`, `cpu_count`, `model`, `vendor`, `virtual` | Hardwaredaten aus Fireinfo. Für die Architektur dient der Kernel als Ersatzquelle. |
+| `cpu.total`, `cpu.idle` | Kumulative CPU-Zähler aus `/proc/stat`. Der Leerlaufzähler enthält die I/O-Wartezeit. |
+| `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached` | Byte-Werte aus `/proc/meminfo` |
+| `disk.root` | `total`, `used` und `available` in Bytes sowie `use_percent` |
+| `disk.sda` | Abgeschlossene Lese- und Schreibvorgänge, gelesene und geschriebene Sektoren, laufende I/O-Vorgänge und I/O-Zeit in Millisekunden aus `/proc/diskstats` |
+| `smart` | Letzter SMART-Gesundheitsstatus und verfügbare Messwerte für `/dev/sda` mit `sampled_at` in Unix-Sekunden |
+| `sensors` | Optionale Hardware-Sensorwerte in der Struktur von `sensors -j` |
+
+Fehlende Messwerte erscheinen als `null`. Bei einem System ohne `sda` gilt das für `disk.sda`. Die Werte zum Root-Dateisystem können bis zu fünf Sekunden lang für mehrere Verbindungen wiederverwendet werden.
+
+SMART wird beim Start im Hintergrund abgefragt und danach höchstens einmal pro Stunde, auch nach einem Fehler. Bis zur ersten Messung ist `smart` gleich `null`. Bei späteren Fehlern oder übersprungenen Abfragen bleiben der letzte Messwert und sein Zeitstempel erhalten. `smartctl -n standby` überspringt die Abfrage bei unterstützten Laufwerken im Standby. Soweit verfügbar enthält der Datensatz Temperatur in °C, Betriebsstunden, Einschaltzyklen und die Anzahl der Einträge im SMART-Fehlerprotokoll.
+
+Der Daemon verwendet das Ergebnis von `sensors -j` bis zu einer Minute lang für alle Clients. Fehlt das Programm oder liefert es keine verwertbaren Messwerte, fehlt auch das Feld `sensors` in der Antwort.
+
+`{"id":"traffic-1","method":"red.traffic"}` liefert die kumulierten Zähler für empfangene und gesendete Bytes auf RED. Die Methode erfordert die Rolle `monitoring` und nimmt keine Parameter entgegen. Sie ermittelt die Schnittstelle über `/var/ipfire/red/iface` und liest dieselben Linux-Zähler wie `api.cgi`.
+
+```json
+{"id":"traffic-1","result":{"rx_bytes":1048576,"tx_bytes":262144}}
+```
+
+Ist die Schnittstelle oder einer der Zähler nicht verfügbar, sind beide Werte `null`. Clients können aus aufeinanderfolgenden Messungen die Datenrate berechnen. Sinkt ein Zähler, sollten sie das betroffene Messintervall für die Berechnung überspringen.
+
+`{"id":"net-1","method":"network.interfaces"}` liefert die konfigurierten Zonen RED, GREEN, ORANGE und BLUE und ihre zugeordneten Schnittstellen. Die Zonenangaben stammen aus Fireinfo. Fehlen sie dort, dienen die Ethernet-Gerätezuordnungen als Ersatz. Unter `interfaces` steht je Zone der Gerätename `device` mit `rx_bytes`, `tx_bytes` und folgenden Angaben, soweit verfügbar.
+
+| Felder | Werte |
+| --- | --- |
+| `mac_address`, `mtu`, `operstate` | MAC-Adresse, MTU in Bytes und Linux-Betriebszustand |
+| `speed_mbps`, `duplex`, `link_detected` | Aktuelle Link-Geschwindigkeit, Duplexmodus und Trägersignal aus sysfs |
+| `vendor_id`, `device_id`, `bus_info` | Hardwarekennungen und Busadresse |
+| `driver`, `driver_version`, `firmware_version` | Treiber und Firmware |
+| `supported_link_modes`, `advertised_link_modes`, `link_partner_advertised_link_modes`, `max_supported_speed_mbps` | Unterstützte und angebotene Link-Modi sowie maximale unterstützte Geschwindigkeit |
+| `supports_auto_negotiation`, `auto_negotiation` | Unterstützung und Einstellung der automatischen Aushandlung |
+
+Fehlende Schnittstellen und nicht verfügbare Werte erscheinen als `null`. Optionale Hardwareangaben aus `ethtool` können bis zu einer Minute lang für mehrere Verbindungen wiederverwendet werden. Die Methode erfordert die Rolle `monitoring` und nimmt keine Parameter entgegen.
+
+`{"id":"traffic-all","method":"network.traffic"}` liefert unter `interfaces` den Gerätenamen und die kumulierten Byte-Zähler `rx_bytes` und `tx_bytes` pro Zone. RED verwendet wie `red.traffic` die aktive WAN-Schnittstelle aus `/var/ipfire/red/iface`. GREEN, ORANGE und BLUE verwenden ihre Ethernet-Gerätezuordnungen. Fehlende Schnittstellen und Zähler erscheinen als `null`. Die Methode erfordert die Rolle `monitoring` und nimmt keine Parameter entgegen.
+
+`{"id":"leases-1","method":"dhcp.leases"}` liest je IPv4-Adresse den letzten vollständigen Lease-Datensatz aus `/var/state/dhcp/dhcpd.leases`. Das Array `leases` enthält aktive, abgelaufene und unbefristete Leases mit IP, MAC, Hostname, verfügbaren Zeitstempeln, Bindungsstatus und dem Originaldatensatz in `lease_lines`. Das Feld enthält die ursprünglichen Zeilen als Array ohne Zeilenendzeichen. `uid_hex` enthält die DHCP-Client-ID als kleingeschriebene Hex-Bytes mit Doppelpunkten oder `null`, wenn keine ID ausgelesen werden kann. Für `hostname` hat `client-hostname` Vorrang vor `ClientHostName`. `status` und `expired` beschreiben den Ablauf. `binding_state` ist der vom DHCP-Server erfasste Status. Der Client entscheidet, was er anzeigt. Eine nicht lesbare Datei ergibt `"leases":null`. Eine lesbare Datei ohne Leases ergibt `"leases":[]`. Die Methode erfordert die Rolle `monitoring` und nimmt keine Parameter entgegen.
+
+Die parameterlosen Methoden `services.status` und `addons.status` erfordern die Rolle `monitoring`. Die gleichnamigen Abos liefern eine erste Momentaufnahme und anschließend Änderungen.
+
+`services.status` liefert die v1-Systemdienste in `services` mit `true` (läuft) oder `false` (läuft nicht). `addons.status` liefert installierte Pakfire-Add-ons in `addons` nach Paketname. Jeder Eintrag enthält `version`, `release`, `running` und die Einzelzustände in `services`. Ein Add-on gilt als laufend, wenn mindestens einer seiner Dienste läuft. Pakete ohne Dienste bekommen `running: null`. Nicht ermittelbare Zustände sind `null`. Der Daemon erfasst die Add-ons etwa einmal pro Minute im Hintergrund. Bis zur ersten Messung oder bei fehlender Paketdatenbank ist `addons` gleich `null`.
+
+Die parameterlose Methode `updates.status` erfordert die Rolle `monitoring`.
+Das gleichnamige Abo liefert eine erste Momentaufnahme und danach Änderungen.
+
+`pakfire_version` enthält die Pakfire-Version samt Architektur. `core` enthält die IPFire-Version sowie den installierten und verfügbaren Core-Release. `core_update` zeigt an, ob ein Core-Update vorliegt. `package_updates` zählt installierte Pakete mit neuerem Release. `available` listet die verfügbaren Updates mit Versionen und Release-Nummern auf. Eine leere Liste bedeutet, dass keine Updates vorliegen. Sind die Daten dafür unvollständig, ist `available` gleich `null`. Die Angaben zu Core und Paketen bleiben unabhängig voneinander verfügbar, soweit die jeweilige Quelle lesbar ist.
+
+`operation.status` meldet anhand der Pakfire-Sperrdatei `idle`, `running` oder `unknown`. Bei `running` enthält `started_at` den Zeitstempel der Sperrdatei. Pakfire kann dabei auch nur die Paketlisten aktualisieren. `reboot_required` folgt der IPFire-Markierungsdatei. Die API liest die vorhandenen lokalen Daten. Eine Abfrage löst keine Aktualisierung der Paketlisten aus.
+
+Die parameterlosen Methoden `network.dns` und `network.hosts` erfordern die Rolle `monitoring`. Die gleichnamigen Abos liefern eine erste Momentaufnahme und danach Änderungen.
+
+`network.dns` liefert in `settings` das DNS-Protokoll, die Einstellung für Provider-DNS und beide Safe-Search-Einstellungen. `configured_servers` enthält manuelle und bekannte Provider-Resolver einschließlich deaktivierter Einträge. `enabled_servers` enthält die aktivierten Resolver. Manuelle Einträge können einen TLS-Hostnamen und einen Kommentar enthalten. Die Listen geben die Konfiguration wieder.
+
+`network.hosts` liefert in `hosts` auch deaktivierte statische Hosts. Jeder Eintrag enthält IP-Adresse, Hostname, vollständigen Namen, optional die Domain sowie die Einstellungen für Aktivierung und PTR-Eintrag. Eine nicht lesbare Datei ergibt `"hosts":null`. Eine lesbare Datei ohne Einträge ergibt `"hosts":[]`.
 
 ### Monitoring-Ereignisse abonnieren
 
@@ -309,7 +361,7 @@ Ein authentifizierter Monitoring-Client kann Ereignisse auf seiner WebSocket-Ver
 {"id":"watch-1","method":"events.subscribe","params":{"event":"system.info"}}
 ```
 
-Die Antwort lautet `{"id":"watch-1","result":{"event":"system.info","subscribed":true}}`. Anschließend sendet der Daemon etwa alle fünf Sekunden eine Benachrichtigung, sofern die Verbindung das Senden zulässt. Eine Benachrichtigung enthält den Ereignisnamen und die Daten. Sie hat keine Anfrage-ID. Die Daten enthalten dieselben Felder wie die Methode `system.info`.
+Die Antwort lautet `{"id":"watch-1","result":{"event":"system.info","subscribed":true}}`. Direkt danach sendet der Daemon die ersten Systemdaten und anschließend etwa einmal pro Minute eine Aktualisierung. Ein direkter Aufruf von `system.info` liefert die Systemdaten auf Anfrage. Eine Benachrichtigung enthält den Ereignisnamen und die Daten. Sie hat keine Anfrage-ID. Das Beispiel zeigt einen Ausschnitt.
 
 ```json
 {"event":"system.info","data":{"hostname":"ipfire","ipfire_release":"IPFire","uptime_seconds":3600}}
@@ -321,19 +373,32 @@ Zur Überwachung der RED-Schnittstelle das Ereignis `red.status` abonnieren.
 {"id":"watch-red","method":"events.subscribe","params":{"event":"red.status"}}
 ```
 
-Der Daemon sendet nach der Abo-Bestätigung den aktuellen RED-Status. Anschließend prüft er etwa alle fünf Sekunden, ob sich der Status oder der Verbindungszeitstempel geändert hat, und sendet bei einer Änderung ein Ereignis.
+Der Daemon sendet nach der Abo-Bestätigung eine Momentaufnahme und prüft danach etwa alle fünf Sekunden auf Änderungen an Status, Verbindungsbeginn, Profil, WAN-IPv4-Adresse oder Hostname. Mit `{"id":"red-now","method":"red.status"}` kann ein Client mit der Rolle `monitoring` jederzeit eine aktuelle Momentaufnahme abrufen.
 
 ```json
-{"event":"red.status","data":{"status":"connected","connected_since":1795383000}}
+{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test"}}
 ```
 
-Der Status lautet `connected`, solange die IPFire-Markierungsdatei `/var/ipfire/red/active` existiert. Fehlt sie bei vorhandenem RED-Verzeichnis, lautet er `disconnected`. Kann der RED-Status nicht gelesen werden, lautet er `unknown`. `connected_since` gibt die Änderungszeit der Markierungsdatei in Unix-Sekunden an und ist bei den anderen Zuständen `null`. Das Ereignis meldet den RED-Zustand aus Sicht von IPFire. Die Erreichbarkeit des Internets lässt sich separat prüfen.
+Der Status lautet `connected`, solange die IPFire-Markierungsdatei `red/active` existiert. Bei `red/keepconnected` und laufendem `pppd` ohne aktive Verbindung lautet er `connecting`. Die weiteren Zustände lauten `disconnected` und `unknown`. `connected_since` enthält die Änderungszeit der Markierungsdatei in Unix-Sekunden. `duration` gibt die Verbindungsdauer zum Zeitpunkt der Abfrage in Sekunden an. Die laufende Zeit allein löst kein neues Ereignis aus. `profile` stammt aus den PPP-Einstellungen. `external_ip` ist die IPv4-Adresse der RED-Verbindung, die auch hinter NAT liegen kann. Der Daemon löst `external_hostname` im Hintergrund auf. Solange kein Name vorliegt, ist der Wert `null`.
 
-`events.unsubscribe` mit denselben `params` aufrufen, um Benachrichtigungen abzubestellen. Jedes Ereignis lässt sich unabhängig abonnieren und abbestellen. Beide Anfragen lassen sich gefahrlos wiederholen. Jedes Abo gehört zur jeweiligen Verbindung. Nach einer Wiederverbindung muss der Client es erneut anlegen. Vor jeder eingeplanten Benachrichtigung prüft der Daemon den Client-Token.
+Das Ereignis `red.traffic` liefert die Byte-Zähler nach der Abo-Bestätigung und danach etwa alle fünf Sekunden, auch bei unveränderten Werten.
+
+```json
+{"id":"watch-traffic","method":"events.subscribe","params":{"event":"red.traffic"}}
+{"event":"red.traffic","data":{"rx_bytes":1048576,"tx_bytes":262144}}
+```
+
+Das Ereignis `network.interfaces` liefert nach der Abo-Bestätigung einen ersten Datensatz und danach etwa einmal pro Minute eine Aktualisierung. Die Daten entsprechen der Methodenantwort.
+
+Das Ereignis `network.traffic` liefert einen ersten Datensatz und danach etwa alle fünf Sekunden eine Aktualisierung. Der Java-Filter **Verkehr** zeigt dieses Ereignis und `red.traffic` an.
+
+Das Ereignis `dhcp.leases` liefert einen ersten Datensatz und danach etwa einmal pro Minute eine Aktualisierung. Der Java-Client hat dafür den Filter **DHCP** und verarbeitet Nachrichten bis 1.048.576 Zeichen.
+
+`events.unsubscribe` mit denselben `params` aufrufen, um Benachrichtigungen abzubestellen. Jedes Ereignis lässt sich unabhängig abonnieren und abbestellen. Mit `{"event":"*"}` als `params` lassen sich alle vom Server angebotenen Monitoring-Ereignisse abonnieren oder abbestellen. Jede Benachrichtigung behält ihren Ereignisnamen. Beide Anfragen lassen sich gefahrlos wiederholen. Jedes Abo gehört zur jeweiligen Verbindung. Nach einer Wiederverbindung muss der Client es erneut anlegen. Vor jeder eingeplanten Benachrichtigung prüft der Daemon den Client-Token.
 
 ### Java-Ereignisclient starten
 
-Zum Testen von IPFire API v2 steht ein einfacher grafischer Java-Client bereit. Er verbindet sich über WSS, abonniert `system.info` und `red.status` und zeigt die Abo-Antworten sowie die JSON-Benachrichtigungen an. Er verwendet nur die Java-Standardbibliothek. Das [Beispiel-JAR](examples/java/ipfire-events.jar) herunterladen und mit Java 11 oder neuer über `java -jar ipfire-events.jar` starten. Wer den Client aus dem Quellcode bauen möchte, benötigt ein JDK.
+Zum Testen von IPFire API v2 steht ein einfacher grafischer Java-Client bereit. Er verbindet sich über WSS und zeigt die Abo-Antworten sowie die JSON-Benachrichtigungen an. Er verwendet nur die Java-Standardbibliothek. Das [Beispiel-JAR](examples/java/ipfire-events.jar) herunterladen und mit Java 11 oder neuer über `java -jar ipfire-events.jar` starten. Wer den Client aus dem Quellcode bauen möchte, benötigt ein JDK.
 
 ```sh
 cd examples/java
@@ -349,9 +414,9 @@ java -jar build/ipfire-events.jar
 
 Die WebSocket-URL eingeben, etwa `wss://ipfire.local:8444/`, und den Token in das verdeckte Eingabefeld einfügen. Verwendet IPFire ein selbstsigniertes Zertifikat, im Zertifikatsfeld eine vertrauenswürdige Kopie des öffentlichen Zertifikats auswählen. Der Zertifikatsdialog zeigt standardmäßig PEM-Dateien an. Über **Alle Dateien** lassen sich Zertifikate mit anderer Dateiendung auswählen.
 
-Vor dem Verbinden oberhalb der Ausgabe **System**, **RED-Status** oder **Alle verfügbaren** auswählen. Die übrigen Themen aus API v1 bleiben ausgegraut, bis API v2 sie unterstützt. Mit **Verbinden** beginnt der Empfang der JSON-Nachrichten. **Trennen** beendet die Sitzung.
+Der grafische Client und der Kommandozeilenmodus abonnieren alle Monitoring-Ereignisse, auch wenn der Server ein neues Ereignis hinzufügt. **Alle verfügbaren** zeigt jede eingehende Nachricht. **System**, **RED-Status**, **Verkehr** und **Netzwerk** filtern die eingehenden Ereignisse in der grafischen Ausgabe. Der Filter lässt sich während der Verbindung wechseln. Das Sammelabo erfordert einen aktualisierten API-v2-Daemon.
 
-Bricht eine zuvor erfolgreich aufgebaute Verbindung ab, versucht der grafische Client die Wiederverbindung mit zunehmender Wartezeit von bis zu 30 Sekunden und stellt die ausgewählten Abos wieder her. **Trennen** bricht die Wiederverbindungsversuche ab. Wird der Token abgelehnt oder schlägt die Zertifikatsprüfung fehl, hält der Client an, damit sich die Einstellungen korrigieren lassen.
+Bricht eine zuvor erfolgreich aufgebaute Verbindung ab, versucht der grafische Client die Wiederverbindung mit zunehmender Wartezeit von bis zu 30 Sekunden und stellt das Sammelabo wieder her. **Trennen** bricht die Wiederverbindungsversuche ab. Wird der Token abgelehnt oder schlägt die Zertifikatsprüfung fehl, hält der Client an, damit sich die Einstellungen korrigieren lassen.
 
 Wird beim Start des JARs eine URL übergeben, läuft der Client im Kommandozeilenmodus.
 
@@ -478,8 +543,9 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 
 #### 7.1 Funktionsumfang der API v2 festlegen
 
-- [ ] Die lesenden Funktionen und Verwaltungsoperationen von API v1 (`api.cgi`) erfassen und ermitteln, welche Anwendungen sie verwenden.
-- [ ] Festlegen, welche v1-Funktionen in v2 benötigt werden, welche später folgen können und welche einen Ersatz brauchen. Pro Funktion die v2-Methode oder das Ereignis, die erforderliche Berechtigung und den Abnahmetest festhalten.
+- [x] Die lesenden Funktionen und Verwaltungsoperationen von API v1 (`api.cgi`) und deren nachgewiesene Nutzung erfassen. Siehe [Bestandsaufnahme der API v1](docs/api-v1-inventory.md) (Englisch).
+- [x] Alle lesenden Funktionen aus API v1 in den Migrationsumfang von API v2 aufnehmen.
+- [ ] Die Reihenfolge der Migration festlegen. Pro Funktion die v2-Methode oder das Ereignis, die erforderliche Berechtigung und den Abnahmetest festhalten.
 - [ ] Neue v2-Funktionen separat priorisieren. Den Umfang jeder Veröffentlichung anhand der Anforderungen der Clients und der Rückmeldungen aus der Community festlegen.
 
 #### 7.2 Monitoring von API v1 auf v2 übertragen
@@ -504,7 +570,7 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 
 - [x] Ein SysV-Init-Skript ergänzen und seine Einbindung in Start und Herunterfahren dokumentieren.
 - [x] Auf IPFire Core Update 205 prüfen, dass beide Dienste nach einem Neustart anlaufen, die API auf der gespeicherten GREEN-Adresse lauscht und die Verwaltungsseite den Verwaltungsdienst erreicht.
-- [x] In `api.cgi` eine API-v2-Verwaltungsoberfläche für Client-Zugänge und erlaubte Netze ergänzen.
+- [x] Unter `api-admin.cgi` eine eigene API-v2-Verwaltungsoberfläche für Client-Zugänge und erlaubte Netze bereitstellen.
 - [x] Einen Menüeintrag unter Dienste und getrennte Bedienelemente für den laufenden API-Daemon und seinen Autostart hinzufügen.
 - [x] Prüfen, dass sich die Verwaltungsseite in der IPFire-WebGUI öffnen lässt.
 - [x] Prüfen, dass HA-IPFire die benötigten Monitoring-Daten weiterhin über `api.cgi` erhält.
@@ -525,9 +591,15 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 | Erste Ausweichmöglichkeit | `api.cgi` | Wenn API v2 nicht verfügbar oder nicht nutzbar ist und `api.cgi` funktioniert |
 | Zweite Ausweichmöglichkeit | `speed.cgi` | Wenn weder `api.cgi` noch API v2 nutzbar sind. Damit lässt sich der Datenverkehr auf der RED-Schnittstelle grundlegend überwachen. |
 
+### Langfristiger IPFire-Funktionsumfang
+
+- Die Informationen aus API v1 vollständig übernehmen und den Umfang um weitere Informationen einer IPFire-Standardinstallation ergänzen.
+- Standardeinstellungen von IPFire schrittweise zum Abrufen und Verwalten bereitstellen.
+- Die Protokolle einer IPFire-Standardinstallation für die Auswertung durch Clients zugänglich machen.
+
 ## Hinweise zur Entwicklung
 
-API v2 soll zur primären Schnittstelle für HA-IPFire und andere Clients werden, sobald sie die erforderlichen Monitoring-Funktionen bereitstellt. `api.cgi` bleibt als Ausweichmöglichkeit für bestehende Installationen verfügbar und erhält die nötige Wartung und Fehlerkorrekturen.
+HA-IPFire ist einer der Clients der API. Die Integration wird angepasst, sobald API v2 die dafür benötigten Monitoring-Funktionen bereitstellt. `api.cgi` bleibt als Ausweichmöglichkeit für bestehende Installationen verfügbar und erhält die nötige Wartung und Fehlerkorrekturen.
 
 API v2 entsteht schrittweise. Funktionen, Schnittstellen und Implementierungsdetails können sich während der Entwicklung ändern.
 

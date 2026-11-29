@@ -83,21 +83,31 @@ subtest 'status pages return to the GET view after ten seconds' => sub {
         my $output = '';
         open STDIN, '<', \$body or die "Cannot open test form: $!";
         open STDOUT, '>', \$output or die "Cannot capture test response: $!";
-        IPFire::API::AdminPage::run();
+        do './cgi-bin/api-admin.cgi';
+        die $@ if $@;
         return $output;
     };
 
-    my $refresh = qr{^Refresh: 10; url=/cgi-bin/api\.cgi\?view=admin\r$}m;
+    my $refresh = qr{^Refresh: 10; url=/cgi-bin/api-admin\.cgi\r$}m;
     like $render->("action=stop_daemon&csrf=$csrf"), $refresh, 'successful POST status refreshes to the page URL';
     like $render->("action=start_daemon&csrf=$csrf"), $refresh, 'failed POST status refreshes too';
     like $render->("action=unknown&csrf=$csrf"), $refresh, 'form validation errors also return to GET';
     my $get_page = $render->();
     unlike $get_page, qr/^Refresh:/m, 'GET has no automatic refresh';
-    like $get_page, qr{method="post" action="/cgi-bin/api\.cgi\?view=admin&amp;submit=1"},
+    like $get_page, qr{method="post" action="/cgi-bin/api-admin\.cgi\?submit=1"},
         'form submits to a different URL from the timed return';
     my $token_page = $render->("action=add&name=test&csrf=$csrf");
     unlike $token_page, qr/^Refresh:/m, 'new token remains visible';
-    like $token_page, qr{href="/cgi-bin/api\.cgi\?view=admin">Return to administration}, 'token page links directly to GET';
+    like $token_page, qr{href="/cgi-bin/api-admin\.cgi">Return to administration}, 'token page links directly to GET';
+
+    {
+        local $ENV{REMOTE_USER} = '';
+        like $render->(), qr/^Status: 403 Forbidden\r$/m, 'the new endpoint requires a WebGUI login';
+    }
+    {
+        local $ENV{HTTPS} = 'off';
+        like $render->(), qr/^Status: 403 Forbidden\r$/m, 'the new endpoint requires HTTPS';
+    }
 };
 
 done_testing;

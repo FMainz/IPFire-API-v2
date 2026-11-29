@@ -1,7 +1,7 @@
 #!/bin/bash
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
-project=/root/IPFire-API-v2
+program_dir=/usr/local/sbin
 runtime=/run/ipfire-api-v2
 perl=/usr/bin/perl
 no_autostart=/etc/sysconfig/ipfire-api-v2.no-autostart
@@ -40,13 +40,13 @@ running() {
     {
         IFS= read -r -d '' executable && IFS= read -r -d '' script
     } < "/proc/$pid/cmdline" || return 1
-    [[ $executable == "$perl" && $script == "$project/bin/ipfire-api-$name.pl" ]]
+    [[ $executable == "$perl" && $script == "$program_dir/ipfire-api-$name.pl" ]]
 }
 
 start_process() {
     local name=$1
     shift
-    local pid started script=$project/bin/ipfire-api-$name.pl
+    local pid started script=$program_dir/ipfire-api-$name.pl
 
     if running "$name" 2>/dev/null; then
         printf '%s already running (PID %s)\n' "$name" "$pid"

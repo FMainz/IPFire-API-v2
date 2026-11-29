@@ -9,7 +9,7 @@ use Socket qw(SOCK_STREAM);
 use IPFire::API::AdminProtocol qw(read_message write_message);
 use IPFire::API::Config qw(get_config);
 
-use constant PAGE => '/cgi-bin/api.cgi?view=admin';
+use constant PAGE => '/cgi-bin/api-admin.cgi';
 use constant CSRF_COOKIE => '__Host-ipfire-api-csrf';
 
 my %action_messages = (
@@ -142,7 +142,7 @@ sub _escape {
 sub _form {
     my ($action, $csrf, $id) = @_;
     my $form_id = defined $id ? ' id="' . _escape($id) . '"' : '';
-    return '<form method="post" action="' . PAGE . '&amp;submit=1"' . $form_id . '>'
+    return '<form method="post" action="' . PAGE . '?submit=1"' . $form_id . '>'
         . '<input type="hidden" name="csrf" value="' . $csrf . '">'
         . '<input type="hidden" name="action" value="' . $action . '">';
 }

@@ -6,18 +6,42 @@ use warnings;
 use Exporter 'import';
 use JSON::PP;
 
-use IPFire::API::System qw(system_info red_status);
+use IPFire::API::DHCP qw(dhcp_leases);
+use IPFire::API::NetworkConfig qw(network_dns network_hosts);
+use IPFire::API::Pakfire qw(updates_status);
+use IPFire::API::Services qw(services_status addons_status);
+use IPFire::API::System qw(system_info red_status red_traffic network_interfaces network_traffic);
 
 our @EXPORT_OK = qw(handle_request event_data encode_event);
 
 my $json = JSON::PP->new->utf8->allow_nonref->max_depth(16);
+# Events available to monitoring clients, including through the wildcard.
 my %events = (
     'system.info' => \&system_info,
     'red.status' => \&red_status,
+    'red.traffic' => \&red_traffic,
+    'network.interfaces' => \&network_interfaces,
+    'network.dns' => \&network_dns,
+    'network.hosts' => \&network_hosts,
+    'network.traffic' => \&network_traffic,
+    'dhcp.leases' => \&dhcp_leases,
+    'services.status' => \&services_status,
+    'addons.status' => \&addons_status,
+    'updates.status' => \&updates_status,
 );
 my %methods = (
     'system.ping' => ['monitoring', sub { return { pong => JSON::PP::true } }],
     'system.info' => ['monitoring', \&system_info],
+    'red.status' => ['monitoring', \&red_status],
+    'red.traffic' => ['monitoring', \&red_traffic],
+    'network.interfaces' => ['monitoring', \&network_interfaces],
+    'network.dns' => ['monitoring', \&network_dns],
+    'network.hosts' => ['monitoring', \&network_hosts],
+    'network.traffic' => ['monitoring', \&network_traffic],
+    'dhcp.leases' => ['monitoring', \&dhcp_leases],
+    'services.status' => ['monitoring', \&services_status],
+    'addons.status' => ['monitoring', \&addons_status],
+    'updates.status' => ['monitoring', \&updates_status],
     'events.subscribe' => ['monitoring', sub { _set_subscription(@_, JSON::PP::true) }, 1],
     'events.unsubscribe' => ['monitoring', sub { _set_subscription(@_, JSON::PP::false) }, 1],
 );
@@ -50,7 +74,8 @@ sub handle_request {
     if ($takes_event) {
         return _error($id, 'invalid_params', "$method requires a supported event parameter")
             unless ref($params) eq 'HASH' && keys(%$params) == 1
-            && _is_string($params->{event}) && exists $events{$params->{event}};
+            && _is_string($params->{event})
+            && ($params->{event} eq '*' || exists $events{$params->{event}});
     } elsif (exists $request->{params} && (ref($params) ne 'HASH' || keys %$params)) {
         return _error($id, 'invalid_params', "$method takes no parameters");
     }
@@ -67,7 +92,8 @@ sub handle_request {
 
 sub _set_subscription {
     my ($set_subscription, $event, $enabled) = @_;
-    $set_subscription->($event, $enabled);
+    my @names = $event eq '*' ? sort keys %events : ($event);
+    $set_subscription->($_, $enabled) for @names;
     return { event => $event, subscribed => $enabled };
 }
 

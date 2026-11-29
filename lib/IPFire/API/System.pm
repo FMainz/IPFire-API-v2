@@ -4,10 +4,24 @@ use strict;
 use warnings;
 
 use Exporter 'import';
-use Errno qw(ENOENT);
+use File::Basename qw(basename);
+use JSON::PP qw(decode_json);
+use POSIX qw(uname);
 use Sys::Hostname qw(hostname);
+use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
 
-our @EXPORT_OK = qw(system_info red_status);
+use IPFire::API::Config qw(get_config);
+use IPFire::API::Red qw(red_status);
+use IPFire::API::Smart qw(smart_snapshot);
+
+our @EXPORT_OK = qw(system_info red_status red_traffic network_interfaces network_traffic);
+
+my $root_usage;
+my $root_usage_expires = 0;
+my %link_cache;
+my $sensors_data;
+my $sensors_expires = 0;
+my $sensors_json = JSON::PP->new->utf8->max_depth(8);
 
 sub system_info {
     my $release = _first_line('/etc/system-release');
@@ -17,11 +31,135 @@ sub system_info {
         $seconds = 0 + $1;
     }
 
+    my ($kernel_name, undef, $kernel_release, undef, $machine) = uname();
+    my $sensors = _sensors_info();
     return {
         hostname       => hostname(),
         ipfire_release => $release,
         uptime_seconds => $seconds,
+        kernel_version => defined($kernel_name) ? $kernel_release : undef,
+        %{_hardware_info($machine)},
+        cpu            => _cpu_counters(),
+        memory         => _memory_info(),
+        disk           => { root => _root_usage(), sda => _sda_counters() },
+        smart          => smart_snapshot(),
+        (defined($sensors) ? (sensors => $sensors) : ()),
     };
+}
+
+sub _sensors_info {
+    my $now = clock_gettime(CLOCK_MONOTONIC);
+    return $sensors_data if $now < $sensors_expires;
+    $sensors_expires = $now + 60;
+    $sensors_data = undef;
+
+    my $sensors = $ENV{IPFIRE_API_SENSORS_FILE} // '/usr/bin/sensors';
+    return undef unless -x $sensors && -x '/usr/bin/timeout';
+
+    local $ENV{LC_ALL} = 'C';
+    return undef unless open my $output, '-|', '/usr/bin/timeout', '-k', '0.1', '0.25', $sensors, '-j';
+    my $size = read($output, my $json, 32769);
+    return undef unless close($output) && defined($size) && $size <= 32768;
+
+    my $data = eval { $sensors_json->decode($json) };
+    $sensors_data = $data if ref($data) eq 'HASH' && keys %$data;
+    return $sensors_data;
+}
+
+sub _fireinfo_profile {
+    my $path = $ENV{IPFIRE_API_FIREINFO_FILE} // '/var/ipfire/fireinfo/profile';
+    my $profile;
+    if (open my $file, '<:raw', $path) {
+        # The profile can be absent on a new installation. Limit the JSON read.
+        my $size = read($file, my $content, 262145);
+        if (defined($size) && $size <= 262144) {
+            my $data = eval { decode_json($content) };
+            $profile = $data->{profile} if ref($data) eq 'HASH';
+        }
+    }
+    return ref($profile) eq 'HASH' ? $profile : {};
+}
+
+sub _hardware_info {
+    my ($machine) = @_;
+    my $profile = _fireinfo_profile();
+    my $cpu = ref($profile->{cpu}) eq 'HASH' ? $profile->{cpu} : {};
+    my $system = ref($profile->{system}) eq 'HASH' ? $profile->{system} : {};
+    my $count = $cpu->{count};
+    my $virtual = $system->{virtual};
+    return {
+        architecture => _profile_text($cpu->{arch}) // $machine,
+        cpu_model    => _profile_text($cpu->{model_string}),
+        cpu_count    => defined($count) && !ref($count) && $count =~ /\A[0-9]+\z/ ? 0 + $count : undef,
+        model        => _profile_text($system->{model}),
+        vendor       => _profile_text($system->{vendor}),
+        virtual      => defined($virtual) && (!ref($virtual) || JSON::PP::is_bool($virtual))
+            ? ($virtual ? JSON::PP::true : JSON::PP::false) : undef,
+    };
+}
+
+sub _profile_text {
+    my ($value) = @_;
+    return defined($value) && !ref($value) && length($value) ? "$value" : undef;
+}
+
+sub _cpu_counters {
+    my $unavailable = { total => undef, idle => undef };
+    my $line = _first_line('/proc/stat');
+    return $unavailable unless defined $line && $line =~ /\Acpu\s+(.+)\z/;
+    my @fields = split /\s+/, $1;
+    return $unavailable if @fields < 8 || grep { !/\A[0-9]+\z/ } @fields[0 .. 7];
+
+    my $total = 0;
+    $total += $_ for @fields[0 .. 7];
+    return { total => $total, idle => $fields[3] + $fields[4] };
+}
+
+sub _memory_info {
+    my %keys = (MemTotal => 'total', MemAvailable => 'available', MemFree => 'free',
+        Buffers => 'buffers', Cached => 'cached');
+    my %memory = map { $_ => undef } values %keys;
+    if (open my $file, '<', '/proc/meminfo') {
+        while (my $line = <$file>) {
+            next unless $line =~ /\A(\w+):\s+([0-9]+)\s+kB\s*\z/ && exists $keys{$1};
+            $memory{$keys{$1}} = $2 * 1024;
+        }
+    }
+    return \%memory;
+}
+
+sub _root_usage {
+    my $now = clock_gettime(CLOCK_MONOTONIC);
+    return $root_usage if $now < $root_usage_expires;
+
+    my %usage = map { $_ => undef } qw(total used available use_percent);
+    # Share a sample across connections instead of spawning df for each event.
+    local $ENV{LC_ALL} = 'C';
+    if (open my $df, '-|', 'df', '-P', '-B1', '/') {
+        my $header = <$df>;
+        my $line = <$df>;
+        if (close($df) && defined $line
+                && $line =~ /\s([0-9]+)\s+([0-9]+)\s+(-?[0-9]+)\s+([0-9]+)%\s+\/\s*\z/) {
+            @usage{qw(total used available use_percent)} = map { 0 + $_ } ($1, $2, $3, $4);
+        }
+    }
+    $root_usage_expires = $now + 5;
+    return $root_usage = \%usage;
+}
+
+sub _sda_counters {
+    return undef unless open my $file, '<', '/proc/diskstats';
+    while (my $line = <$file>) {
+        my @fields = split ' ', $line;
+        next unless @fields >= 14 && $fields[2] eq 'sda';
+        my @values = @fields[3, 5, 7, 9, 11, 12];
+        return undef if grep { !/\A[0-9]+\z/ } @values;
+        my %counters;
+        @counters{qw(reads sectors_read writes sectors_written io_in_progress io_time)}
+            = map { 0 + $_ } @values;
+        return \%counters;
+    }
+    return undef;
 }
 
 sub _first_line {
@@ -34,13 +172,169 @@ sub _first_line {
     return length($line) ? $line : undef;
 }
 
-sub red_status {
+sub red_traffic {
+    my $unavailable = { rx_bytes => undef, tx_bytes => undef };
+    my $counters = _interface_counters(_red_wan_device());
+    return $unavailable unless $counters
+        && defined $counters->{rx_bytes} && defined $counters->{tx_bytes};
+
+    return $counters;
+}
+
+sub network_interfaces {
+    my $devices = _ethernet_devices();
+    my $network = _fireinfo_profile()->{network};
+    $network = {} unless ref($network) eq 'HASH';
+    my %result = (interfaces => {});
+    for my $zone (qw(red green orange blue)) {
+        my $device = $devices ? $devices->{$zone} : undef;
+        my $configured = $network->{$zone};
+        if (!defined($configured) || (ref($configured) && !JSON::PP::is_bool($configured))) {
+            $configured = $devices ? defined($device) : undef;
+        }
+        $result{$zone} = defined($configured) ? ($configured ? JSON::PP::true : JSON::PP::false) : undef;
+        my $interface = _interface_data($device);
+        if ($interface) {
+            %$interface = (%$interface, %{_interface_hardware($device)});
+        }
+        $result{interfaces}{$zone} = $interface;
+    }
+    return \%result;
+}
+
+sub network_traffic {
+    my $devices = _ethernet_devices() // {};
+    $devices->{red} = _red_wan_device();
+    return { interfaces => {
+        map { $_ => _interface_data($devices->{$_}) } qw(red green orange blue)
+    } };
+}
+
+sub _red_wan_device {
     my $directory = $ENV{IPFIRE_API_RED_DIRECTORY} // '/var/ipfire/red';
-    my @active = stat "$directory/active";
-    return { status => 'connected', connected_since => $active[9] } if @active;
-    return { status => 'disconnected', connected_since => undef }
-        if $! == ENOENT && -d $directory;
-    return { status => 'unknown', connected_since => undef };
+    return _first_line("$directory/iface");
+}
+
+sub _ethernet_devices {
+    my $path = get_config()->{ethernet_settings_file};
+    return undef unless open my $file, '<', $path;
+    my %devices;
+    while (my $line = <$file>) {
+        # IPFire can append the lower device, as in blue0@green0.
+        my ($zone, $device) = $line =~ /\A(RED|GREEN|ORANGE|BLUE)_DEV=['"]?([A-Za-z0-9_.:-]+)(?:\@[A-Za-z0-9_.:-]+)?['"]?\s*\z/;
+        $devices{lc($zone)} = $device if defined $zone && _valid_interface($device);
+    }
+    return \%devices;
+}
+
+sub _interface_data {
+    my ($device) = @_;
+    my $counters = _interface_counters($device);
+    return $counters ? { device => $device, %$counters } : undef;
+}
+
+sub _valid_interface {
+    my ($device) = @_;
+    return defined $device && $device =~ /\A[A-Za-z0-9_.:-]+\z/ && $device !~ /\A\.{1,2}\z/;
+}
+
+sub _interface_hardware {
+    my ($device) = @_;
+    my $net_directory = $ENV{IPFIRE_API_NET_DIRECTORY} // '/sys/class/net';
+    my $path = "$net_directory/$device";
+    my $driver_path = readlink "$path/device/driver";
+    my $bus_path = readlink "$path/device";
+    my $mac = _first_line("$path/address");
+    my $mtu = _first_line("$path/mtu");
+    my $speed = _first_line("$path/speed");
+    my $duplex = lc(_first_line("$path/duplex") // '');
+    my $carrier = _first_line("$path/carrier");
+    my %hardware = (
+        %{_link_capabilities($device, $path)},
+        mac_address => $mac,
+        mtu => defined($mtu) && $mtu =~ /\A[0-9]+\z/ ? 0 + $mtu : undef,
+        operstate => _first_line("$path/operstate"),
+        speed_mbps => defined($speed) && $speed =~ /\A[1-9][0-9]*\z/ ? 0 + $speed : undef,
+        duplex => $duplex =~ /\A(?:full|half)\z/ ? $duplex : undef,
+        link_detected => defined($carrier) && $carrier =~ /\A[01]\z/
+            ? ($carrier ? JSON::PP::true : JSON::PP::false) : undef,
+        vendor_id => _first_line("$path/device/vendor"),
+        device_id => _first_line("$path/device/device"),
+    );
+    $hardware{driver} //= basename($driver_path) if defined $driver_path;
+    $hardware{bus_info} //= basename($bus_path) if defined $bus_path;
+    return \%hardware;
+}
+
+sub _link_capabilities {
+    my ($device, $path) = @_;
+    my $now = clock_gettime(CLOCK_MONOTONIC);
+    delete $link_cache{$_} for grep { $link_cache{$_}{expires} <= $now } keys %link_cache;
+    return $link_cache{$path}{data} if exists $link_cache{$path};
+
+    my %mode_keys = (
+        'Supported link modes' => 'supported_link_modes',
+        'Advertised link modes' => 'advertised_link_modes',
+        'Link partner advertised link modes' => 'link_partner_advertised_link_modes',
+    );
+    my %driver_keys = (
+        driver => 'driver', version => 'driver_version',
+        'firmware-version' => 'firmware_version', 'bus-info' => 'bus_info',
+    );
+    my %data = map { $_ => undef } (values(%mode_keys), values(%driver_keys),
+        qw(max_supported_speed_mbps supports_auto_negotiation auto_negotiation));
+    my $ethtool = $ENV{IPFIRE_API_ETHTOOL_FILE} // '/usr/sbin/ethtool';
+    # These optional queries run on the event loop. Bound their time and share results.
+    if ($device !~ /\A-/ && -d "$path/device" && -x $ethtool && -x '/usr/bin/timeout') {
+        local $ENV{LC_ALL} = 'C';
+        my @command = ('/usr/bin/timeout', '-k', '0.1', '0.25', $ethtool);
+        if (open my $info, '-|', @command, '-i', $device) {
+            while (my $line = <$info>) {
+                my ($key, $value) = $line =~ /\A(driver|version|firmware-version|bus-info):\s*(\S.*?)\s*\z/;
+                $data{$driver_keys{$key}} = $value if defined $key;
+            }
+        }
+        if (open my $info, '-|', @command, $device) {
+            my $mode_key;
+            while (my $line = <$info>) {
+                if ($line =~ /\A\s*(Supported link modes|Advertised link modes|Link partner advertised link modes):[ \t]*(.*)/) {
+                    $mode_key = $mode_keys{$1};
+                    $data{$mode_key} = [grep { /\A[0-9]+base\S+\/(?:Half|Full)\z/ } split ' ', $2];
+                    next;
+                }
+                if (defined $mode_key && $line =~ /\A\s+[0-9]+base/) {
+                    push @{$data{$mode_key}}, grep { /\A[0-9]+base\S+\/(?:Half|Full)\z/ } split ' ', $line;
+                    next;
+                }
+                $mode_key = undef;
+                if ($line =~ /\A\s*Supports auto-negotiation:\s*(Yes|No)\s*\z/i) {
+                    $data{supports_auto_negotiation} = lc($1) eq 'yes' ? JSON::PP::true : JSON::PP::false;
+                } elsif ($line =~ /\A\s*Auto-negotiation:\s*(on|off)\s*\z/i) {
+                    $data{auto_negotiation} = lc($1) eq 'on' ? JSON::PP::true : JSON::PP::false;
+                }
+            }
+        }
+        for my $mode (@{$data{supported_link_modes} // []}) {
+            my ($speed) = $mode =~ /\A([0-9]+)base/;
+            $data{max_supported_speed_mbps} = 0 + $speed if $speed > ($data{max_supported_speed_mbps} // 0);
+        }
+    }
+    $link_cache{$path} = { expires => $now + 60, data => \%data };
+    return \%data;
+}
+
+sub _interface_counters {
+    my ($device) = @_;
+    return undef unless _valid_interface($device);
+    my $net_directory = $ENV{IPFIRE_API_NET_DIRECTORY} // '/sys/class/net';
+    return undef unless -d "$net_directory/$device";
+    my $statistics = "$net_directory/$device/statistics";
+    my $rx_bytes = _first_line("$statistics/rx_bytes");
+    my $tx_bytes = _first_line("$statistics/tx_bytes");
+    return {
+        rx_bytes => defined($rx_bytes) && $rx_bytes =~ /\A[0-9]+\z/ ? 0 + $rx_bytes : undef,
+        tx_bytes => defined($tx_bytes) && $tx_bytes =~ /\A[0-9]+\z/ ? 0 + $tx_bytes : undef,
+    };
 }
 
 1;

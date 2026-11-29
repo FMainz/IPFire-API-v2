@@ -14,7 +14,10 @@ use IPFire::API::Client;
 use IPFire::API::Config qw(get_config);
 use IPFire::API::NetworkPolicy;
 use IPFire::API::NetworkSettings qw(client_network_presets listeners_for_zones load_network_settings);
+use IPFire::API::Red qw(poll_red_hostname stop_red_hostname);
 use IPFire::API::RequestLimit;
+use IPFire::API::Services qw(poll_addons stop_addons);
+use IPFire::API::Smart qw(poll_smart stop_smart);
 
 use constant MAX_CLIENTS => 32;
 
@@ -112,6 +115,9 @@ sub start {
     my $reload_error = '';
     while (!$stopping) {
         my $now = clock_gettime(CLOCK_MONOTONIC);
+        my $smart_deadline = poll_smart($now);
+        my $red_deadline = poll_red_hostname($now);
+        my $addon_deadline = poll_addons($now);
         if (defined($next_reload) && $now >= $next_reload) {
             my $replacement;
             my $new_key;
@@ -144,6 +150,9 @@ sub start {
         my $write = IO::Select->new();
         my %ready;
         my $deadline = $next_reload;
+        $deadline = $smart_deadline if !defined($deadline) || $smart_deadline < $deadline;
+        $deadline = $red_deadline if defined($red_deadline) && $red_deadline < $deadline;
+        $deadline = $addon_deadline if $addon_deadline < $deadline;
         for my $fd (keys %clients) {
             my $client = $clients{$fd};
             my $client_deadline = $client->deadline();
@@ -216,6 +225,9 @@ sub start {
         }
     }
 
+    stop_red_hostname();
+    stop_addons();
+    stop_smart();
     $_->{socket}->close() for @$listeners;
     $_->close() for values %clients;
     print "IPFire API v2 stopped\n";

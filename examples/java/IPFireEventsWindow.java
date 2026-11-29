@@ -9,7 +9,12 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Deque;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
@@ -24,16 +29,30 @@ import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JTextPane;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
+import javax.swing.text.AbstractDocument;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.LabelView;
+import javax.swing.text.SimpleAttributeSet;
+import javax.swing.text.StyleConstants;
+import javax.swing.text.StyledEditorKit;
+import javax.swing.text.View;
+import javax.swing.text.ViewFactory;
 
 final class IPFireEventsWindow extends JPanel {
     private static final long serialVersionUID = 1L;
     private static final int OUTPUT_LIMIT = 100_000;
+    private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
+    // Keep the timestamp beside the start of the message when the text wraps.
+    private static final String COLUMN_GAP = "\u00a0\u00a0";
+    // Keep JSON strings intact so brackets inside strings do not affect the nesting depth.
+    private static final java.util.regex.Pattern JSON_TOKEN =
+        java.util.regex.Pattern.compile("\"(?:[^\"\\\\]|\\\\.)*+\"|[{}\\[\\]:,]");
 
     private final JTextField address = new JTextField("wss://", 32);
     private final JTextField certificate = new JTextField(32);
@@ -41,27 +60,54 @@ final class IPFireEventsWindow extends JPanel {
     private final JButton browse = new JButton("Auswählen …");
     private final JButton toggle = new JButton("Verbinden");
     private final JLabel status = new JLabel("Getrennt");
-    private final JTextArea output = new JTextArea(16, 64);
+    private final JTextPane output = new JTextPane();
+    private final SimpleAttributeSet logParagraph = new SimpleAttributeSet();
+    private final SimpleAttributeSet logFirstParagraph = new SimpleAttributeSet();
+    private final Deque<Integer> logEntryLengths = new ArrayDeque<>();
     private final JRadioButton allTopics = new JRadioButton("Alle verfügbaren", true);
     private final JRadioButton systemTopic = new JRadioButton("System");
     private final JRadioButton redTopic = new JRadioButton("RED-Status");
+    private final JRadioButton trafficTopic = new JRadioButton("Verkehr");
+    private final JRadioButton networkTopic = new JRadioButton("Netzwerk");
+    private final JRadioButton dhcpTopic = new JRadioButton("DHCP");
+    private final JRadioButton servicesTopic = new JRadioButton("Dienste");
+    private final JRadioButton addonsTopic = new JRadioButton("Add-ons");
+    private final JRadioButton updatesTopic = new JRadioButton("Updates");
     private transient WebSocket socket;
     private transient IPFireEvents.EventListener connectedListener;
     private transient Session session;
     private final Timer retryTimer = new Timer(0, event -> openConnection(session));
 
+    private static final class WrappingEditorKit extends StyledEditorKit {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public ViewFactory getViewFactory() {
+            ViewFactory standardViews = super.getViewFactory();
+            return element -> {
+                if (!AbstractDocument.ContentElementName.equals(element.getName())) {
+                    return standardViews.create(element);
+                }
+                return new LabelView(element) {
+                    @Override
+                    public float getMinimumSpan(int axis) {
+                        return axis == View.X_AXIS ? 0 : super.getMinimumSpan(axis);
+                    }
+                };
+            };
+        }
+    }
+
     private static final class Session {
         final String url;
         final String certificatePath;
-        final IPFireEvents.Topic[] topics;
         volatile boolean cancelled;
         boolean connectedBefore;
         int retrySeconds = 1;
 
-        Session(String url, String certificatePath, IPFireEvents.Topic[] topics) {
+        Session(String url, String certificatePath) {
             this.url = url;
             this.certificatePath = certificatePath;
-            this.topics = topics;
         }
     }
 
@@ -92,14 +138,20 @@ final class IPFireEventsWindow extends JPanel {
         browse.addActionListener(event -> selectCertificate());
         add(form, BorderLayout.NORTH);
 
+        output.setEditorKit(new WrappingEditorKit());
         output.setEditable(false);
-        output.setLineWrap(true);
-        output.setWrapStyleWord(true);
         output.setFont(new Font(Font.MONOSPACED, Font.PLAIN, output.getFont().getSize()));
+        var metrics = output.getFontMetrics(output.getFont());
+        int timeWidth = metrics.stringWidth("00:00:00" + COLUMN_GAP);
+        StyleConstants.setLeftIndent(logParagraph, timeWidth);
+        StyleConstants.setLeftIndent(logFirstParagraph, timeWidth);
+        StyleConstants.setFirstLineIndent(logFirstParagraph, -timeWidth);
+        int outputWidth = metrics.charWidth('0') * 64;
         JScrollPane messages = new JScrollPane(output);
+        messages.setPreferredSize(new Dimension(outputWidth, metrics.getHeight() * 16));
         messages.setBorder(BorderFactory.createTitledBorder("API-Nachrichten"));
         JPanel monitor = new JPanel(new BorderLayout(0, 6));
-        monitor.add(createTopicSelector(), BorderLayout.NORTH);
+        monitor.add(createTopicSelector(outputWidth), BorderLayout.NORTH);
         monitor.add(messages, BorderLayout.CENTER);
         add(monitor, BorderLayout.CENTER);
 
@@ -121,29 +173,29 @@ final class IPFireEventsWindow extends JPanel {
         });
     }
 
-    private JScrollPane createTopicSelector() {
+    private JScrollPane createTopicSelector(int outputWidth) {
         JPanel topics = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
         topics.add(new JLabel("Abonnieren:"));
         ButtonGroup selection = new ButtonGroup();
-        for (JRadioButton option : new JRadioButton[] {allTopics, systemTopic, redTopic}) {
+        for (JRadioButton option : new JRadioButton[] {allTopics, systemTopic, redTopic, trafficTopic,
+                networkTopic, dhcpTopic, servicesTopic, addonsTopic, updatesTopic}) {
             selection.add(option);
             topics.add(option);
         }
         systemTopic.setToolTipText("system.info");
         redTopic.setToolTipText("red.status");
-        for (String name : new String[] {"Updates", "Netzwerk", "DHCP", "Dienste", "Add-ons", "Verkehr"}) {
-            JRadioButton option = new JRadioButton(name);
-            option.setEnabled(false);
-            option.setToolTipText("In API v2 noch nicht verfügbar");
-            selection.add(option);
-            topics.add(option);
-        }
+        trafficTopic.setToolTipText("network.traffic, red.traffic");
+        networkTopic.setToolTipText("network.interfaces, network.dns, network.hosts");
+        dhcpTopic.setToolTipText("dhcp.leases");
+        servicesTopic.setToolTipText("services.status");
+        addonsTopic.setToolTipText("addons.status");
+        updatesTopic.setToolTipText("updates.status");
 
         JScrollPane scroller = new JScrollPane(
             topics, JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scroller.setBorder(BorderFactory.createEmptyBorder());
         int height = topics.getPreferredSize().height + scroller.getHorizontalScrollBar().getPreferredSize().height;
-        scroller.setPreferredSize(new Dimension(output.getPreferredScrollableViewportSize().width, height));
+        scroller.setPreferredSize(new Dimension(outputWidth, height));
         return scroller;
     }
 
@@ -177,18 +229,47 @@ final class IPFireEventsWindow extends JPanel {
     }
 
     private void connect() {
-        IPFireEvents.Topic[] topics;
-        if (systemTopic.isSelected()) {
-            topics = new IPFireEvents.Topic[] {IPFireEvents.Topic.SYSTEM};
-        } else if (redTopic.isSelected()) {
-            topics = new IPFireEvents.Topic[] {IPFireEvents.Topic.RED};
-        } else {
-            topics = IPFireEvents.Topic.values();
-        }
-        session = new Session(address.getText().trim(), certificate.getText().trim(), topics);
+        session = new Session(address.getText().trim(), certificate.getText().trim());
         setFieldsEnabled(false);
         toggle.setText("Trennen");
         openConnection(session);
+    }
+
+    private boolean showsMessage(String message) {
+        if (allTopics.isSelected()) {
+            return true;
+        }
+        String event = eventName(message);
+        return event == null || (systemTopic.isSelected() && event.equals("system.info"))
+            || (redTopic.isSelected() && event.equals("red.status"))
+            || (trafficTopic.isSelected() && (event.equals("network.traffic") || event.equals("red.traffic")))
+            || (networkTopic.isSelected() && (event.equals("network.interfaces")
+                || event.equals("network.dns") || event.equals("network.hosts")))
+            || (dhcpTopic.isSelected() && event.equals("dhcp.leases"))
+            || (servicesTopic.isSelected() && event.equals("services.status"))
+            || (addonsTopic.isSelected() && event.equals("addons.status"))
+            || (updatesTopic.isSelected() && event.equals("updates.status"));
+    }
+
+    static String eventName(String message) {
+        var tokens = JSON_TOKEN.matcher(message);
+        int depth = 0;
+        while (tokens.find()) {
+            String token = tokens.group();
+            if (token.equals("{") || token.equals("[")) {
+                ++depth;
+            } else if (token.equals("}") || token.equals("]")) {
+                --depth;
+            } else if (depth == 1 && token.equals("\"event\"")
+                    && tokens.find() && tokens.group().equals(":")) {
+                if (tokens.find() && tokens.group().startsWith("\"")) {
+                    String name = tokens.group();
+                    return name.substring(1, name.length() - 1);
+                }
+                return null;
+            }
+        }
+        return null;
     }
 
     private void openConnection(Session current) {
@@ -196,12 +277,14 @@ final class IPFireEventsWindow extends JPanel {
             return;
         }
         char[] password = token.getPassword();
-        IPFireEvents.EventListener listener = new IPFireEvents.EventListener(
-            message -> SwingUtilities.invokeLater(() -> {
-                if (session == current) {
-                    append(message);
+        IPFireEvents.EventListener listener = new IPFireEvents.EventListener(message -> {
+            LocalTime receivedAt = LocalTime.now();
+            SwingUtilities.invokeLater(() -> {
+                if (session == current && showsMessage(message)) {
+                    append(receivedAt, message);
                 }
-            }));
+            });
+        });
         status.setText("Verbindung wird aufgebaut …");
 
         new SwingWorker<WebSocket, Void>() {
@@ -218,7 +301,7 @@ final class IPFireEventsWindow extends JPanel {
                     if (current.cancelled) {
                         connected.abort();
                     } else {
-                        IPFireEvents.subscribe(connected, current.topics);
+                        IPFireEvents.subscribeAll(connected);
                     }
                     return connected;
                 } catch (Exception error) {
@@ -325,19 +408,28 @@ final class IPFireEventsWindow extends JPanel {
         certificate.setEnabled(enabled);
         token.setEnabled(enabled);
         browse.setEnabled(enabled);
-        allTopics.setEnabled(enabled);
-        systemTopic.setEnabled(enabled);
-        redTopic.setEnabled(enabled);
     }
 
-    private void append(String message) {
-        output.append(message + "\n");
-        if (output.getDocument().getLength() > OUTPUT_LIMIT) {
-            int excess = output.getDocument().getLength() - OUTPUT_LIMIT;
-            int newline = output.getText().indexOf('\n', excess);
-            output.replaceRange("", 0, newline + 1);
+    private void append(LocalTime receivedAt, String message) {
+        var document = output.getStyledDocument();
+        String entry = LOG_TIME.format(receivedAt) + COLUMN_GAP + message;
+        try {
+            int start = document.getLength();
+            document.insertString(start, entry + "\n", null);
+            document.setParagraphAttributes(start, entry.length(), logParagraph, true);
+            document.setParagraphAttributes(start, 0, logFirstParagraph, true);
+            logEntryLengths.addLast(entry.length() + 1);
+            int trim = 0;
+            while (document.getLength() - trim > OUTPUT_LIMIT && logEntryLengths.size() > 1) {
+                trim += logEntryLengths.removeFirst();
+            }
+            if (trim > 0) {
+                document.remove(0, trim);
+            }
+            output.setCaretPosition(document.getLength());
+        } catch (BadLocationException error) {
+            throw new IllegalStateException("Could not append API message", error);
         }
-        output.setCaretPosition(output.getDocument().getLength());
     }
 
     private static String connectionError(Throwable error) {

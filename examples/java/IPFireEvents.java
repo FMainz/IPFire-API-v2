@@ -21,21 +21,9 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 
 public final class IPFireEvents {
-    enum Topic {
-        SYSTEM("watch-1", "system.info"),
-        RED("watch-red", "red.status");
-
-        private final String request;
-
-        Topic(String id, String event) {
-            request = "{\"id\":\"" + id + "\",\"method\":\"events.subscribe\",\"params\":{\"event\":\"" + event + "\"}}";
-        }
-    }
-
-    static void subscribe(WebSocket socket, Topic... topics) throws Exception {
-        for (Topic topic : topics) {
-            socket.sendText(topic.request, true).get(5, TimeUnit.SECONDS);
-        }
+    static void subscribeAll(WebSocket socket) throws Exception {
+        socket.sendText("{\"id\":\"watch-all\",\"method\":\"events.subscribe\",\"params\":{\"event\":\"*\"}}",
+            true).get(5, TimeUnit.SECONDS);
     }
 
     public static void main(String[] args) throws Exception {
@@ -52,7 +40,7 @@ public final class IPFireEvents {
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> close(socket, listener)));
         try {
-            subscribe(socket, Topic.values());
+            subscribeAll(socket);
             listener.closed.get();
         } finally {
             socket.abort();
@@ -141,6 +129,7 @@ public final class IPFireEvents {
     }
 
     static final class EventListener implements WebSocket.Listener {
+        private static final int MAX_MESSAGE_CHARS = 1_048_576;
         private final StringBuilder message = new StringBuilder();
         final CompletableFuture<Void> closed = new CompletableFuture<>();
         private final Consumer<String> output;
@@ -151,9 +140,9 @@ public final class IPFireEvents {
 
         @Override
         public CompletionStage<?> onText(WebSocket socket, CharSequence data, boolean last) {
-            if (message.length() + data.length() > 65536) {
+            if (message.length() + data.length() > MAX_MESSAGE_CHARS) {
                 socket.abort();
-                closed.completeExceptionally(new IllegalStateException("API message exceeds 65536 characters"));
+                closed.completeExceptionally(new IllegalStateException("API message exceeds " + MAX_MESSAGE_CHARS + " characters"));
                 return null;
             }
             message.append(data);

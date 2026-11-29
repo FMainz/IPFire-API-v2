@@ -5,6 +5,7 @@ use warnings;
 
 use Errno qw(EINTR);
 use IO::Socket::SSL qw($SSL_ERROR SSL_WANT_READ SSL_WANT_WRITE);
+use JSON::PP ();
 use List::Util qw(min);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 
@@ -17,6 +18,10 @@ use constant FRAME_TIMEOUT => 30;
 use constant WRITE_TIMEOUT => 5;
 use constant READ_SIZE => 8192;
 use constant EVENT_INTERVAL => 5;
+use constant SLOW_EVENT_INTERVAL => 60;
+my %slow_events = map { $_ => 1 } qw(system.info network.interfaces dhcp.leases);
+my %change_events = map { $_ => 1 } qw(red.status services.status addons.status updates.status network.dns network.hosts);
+my $event_json = JSON::PP->new->canonical;
 
 sub new {
     my ($class, $socket, $auth, $request_limit) = @_;
@@ -67,14 +72,17 @@ sub queue_event {
     for my $name (sort keys %{$self->{subscriptions}}) {
         my $subscription = $self->{subscriptions}{$name};
         next if $subscription->{next_check} > $now;
-        $subscription->{next_check} = $now + EVENT_INTERVAL;
+        my $interval = $slow_events{$name} ? SLOW_EVENT_INTERVAL : EVENT_INTERVAL;
+        $subscription->{next_check} = $now + $interval;
         my $data = eval { event_data($name) };
         if (!defined $data) {
             warn "Could not read data for $name event\n";
             next;
         }
-        if ($name eq 'red.status') {
-            my $state = join ':', $data->{status}, $data->{connected_since} // '';
+        if ($change_events{$name}) {
+            my $state = $name eq 'red.status'
+                ? join("\0", map { $data->{$_} // '' } qw(status connected_since profile external_ip external_hostname))
+                : $event_json->encode($data);
             next if $state eq ($subscription->{last_state} // '');
             $subscription->{last_state} = $state;
         }
@@ -180,9 +188,8 @@ sub _handle_input {
                 return handle_request($_[0], $role, $rate_limited, sub {
                     my ($name, $enabled) = @_;
                     if ($enabled) {
-                        my $delay = $name eq 'red.status' ? 0 : EVENT_INTERVAL;
                         $self->{subscriptions}{$name} //= {
-                            next_check => clock_gettime(CLOCK_MONOTONIC) + $delay,
+                            next_check => clock_gettime(CLOCK_MONOTONIC),
                         };
                     } else {
                         delete $self->{subscriptions}{$name};

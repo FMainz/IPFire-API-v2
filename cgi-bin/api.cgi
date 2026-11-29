@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 FMainz
-# Legacy HA-IPFire interface and API v2 administration.
+# Legacy HA-IPFire interface.
 
 use strict;
 use warnings;
@@ -10,25 +10,12 @@ use File::Temp;
 use POSIX qw(setsid);
 use Time::Local qw(timegm);
 
-if (($ENV{'QUERY_STRING'} // '') =~ /\Aview=admin(?:&submit=1)?\z/) {
-    # Map the installed API directory to the Perl namespace used in the checkout.
-    local @INC = (sub {
-        my (undef, $module) = @_;
-        return unless $module =~ m{\AIPFire/(API/[A-Za-z0-9_]+\.pm)\z};
-        open my $file, '<', "/usr/local/lib/$1" or return;
-        return $file;
-    }, @INC);
-    require IPFire::API::AdminPage;
-    IPFire::API::AdminPage::run();
-    exit 0;
-}
-
 require '/var/ipfire/general-functions.pl';
 require "/opt/pakfire/lib/functions.pl";
 use JSON::PP;
 
 my $api_version = "1";
-my $api_revision = "0.2.15"; # Legacy HA-IPFire capability revision.
+my $api_revision = "0.2.17"; # Legacy HA-IPFire capability revision.
 my $update_runtime_dir = '/tmp/ipfire-api';
 my $update_state_file = "$update_runtime_dir/update.json";
 my $update_lock_file = "$update_runtime_dir/update.lock";
@@ -263,6 +250,8 @@ sub pakfire_updates_data {
     closedir($installed_dh);
 
     foreach my $file (@installed_files) {
+        # Core releases are already handled through core-list.db and core/mine.
+        next if $file =~ /\Ameta-core-upgrade-\d+\z/;
         my $path = "$installed_dir/$file";
         next unless -f $path;
         open(my $meta_fh, '<', $path) or return undef;
