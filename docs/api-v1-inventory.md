@@ -16,7 +16,9 @@ This inventory compares the standalone [IPFire-API CGI](https://github.com/FMain
 | `system.disk.sda` disk I/O | No use verified in v0.3.7. | Available in `system.info` when `sda` is present. |
 | Hardware sensors | No use verified in v0.3.7. | Available as `system.info.sensors` when `sensors -j` reports readings. |
 | Static hosts and DNS | The HA-IPFire development checkout reads both. | `network.hosts` and `network.dns` expose the static host list and the DNS configuration. |
-| Neighbors, routes, VLANs, certificates, UPS and backup inventory | No use verified in v0.3.7. | Open. |
+| Neighbors, routes and VLANs | No use verified in v0.3.7. | `network.neighbors`, `network.routes` and `network.vlans` expose IPv4 kernel tables and the zone VLAN configuration. |
+| Certificates and UPS | No use verified in v0.3.7. | `certificates.status` exposes WebGUI and OpenVPN certificate metadata. `addons.status` includes UPS readings under `addons.apcupsd.ups`. |
+| Backup inventory | No use verified in v0.3.7. | `backups.list` lists system, add-on and ISO backup metadata. |
 
 ## CGI operations
 

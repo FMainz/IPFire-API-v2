@@ -1,0 +1,848 @@
+# IPFire API v2 development log
+
+[Tester guide](README.md) · [Deutsches Entwicklungslog](DEVELOPMENT_LOG_de.md)
+
+Build the IPFire installation archive from the repository root with
+`bash deploy/ipfire/build-package.sh ipfire-api-v2-v0.1.0-beta.1.tar.gz`.
+Distribute `examples/java/ipfire-events.jar` alongside the archive as a separate download.
+
+A modular, Perl-based API service for IPFire that enables secure remote management and monitoring via WebSocket over TLS.
+This version was created using ChatGPT. It is based on my IPFire API.
+
+> **Development status:** Early development. The API is not yet functional.
+
+## Table of Contents
+
+- [Project Goals](#project-goals)
+- [Planned Architecture](#planned-architecture)
+  - [Module Responsibilities](#module-responsibilities)
+- [IPFire Compatibility](#ipfire-compatibility)
+  - [Manage client access on IPFire](#manage-client-access-on-ipfire)
+  - [Connection and request limits](#connection-and-request-limits)
+  - [Configure allowed client networks](#configure-allowed-client-networks)
+  - [Use the API management page](#use-the-api-management-page)
+  - [Start both services automatically on IPFire](#start-both-services-automatically-on-ipfire)
+  - [Test the TLS listener on IPFire](#test-the-tls-listener-on-ipfire)
+  - [Send a JSON request](#send-a-json-request)
+  - [Subscribe to monitoring events](#subscribe-to-monitoring-events)
+  - [Run the Java event client](#run-the-java-event-client)
+  - [Test the API on IPFire](#test-the-api-on-ipfire)
+- [Development Roadmap](#development-roadmap)
+  - [Phase 1 — Project Foundation](#phase-1--project-foundation)
+  - [Phase 2 — TLS Server](#phase-2--tls-server)
+  - [Phase 3 — WebSocket Protocol](#phase-3--websocket-protocol)
+  - [Phase 4 — JSON API Protocol](#phase-4--json-api-protocol)
+  - [Phase 5 — Authentication and Security](#phase-5--authentication-and-security)
+  - [Phase 6 — Monitoring and Events](#phase-6--monitoring-and-events)
+  - [Phase 7 — IPFire Integration](#phase-7--ipfire-integration)
+  - [Phase 8 — Future Compatibility](#phase-8--future-compatibility)
+  - [Long-term IPFire Coverage](#long-term-ipfire-coverage)
+- [Development Notes](#development-notes)
+- [License](#license)
+
+## Project Goals
+
+API v2 is a general-purpose IPFire interface for external clients. Its long-term goal is to let clients read IPFire's standard settings, system information and logs, and manage standard settings through the API. It supports persistent, bidirectional communication so clients can also receive events.
+
+The implementation should:
+
+- Use Perl and modules already available on IPFire whenever possible.
+- Avoid additional runtime dependencies.
+- Provide secure WebSocket connections (WSS).
+- Support multiple simultaneous clients.
+- Use JSON for requests, responses, and events.
+- Add monitoring and management capabilities incrementally.
+- Remain independent of the existing IPFire API v1.
+
+Development will proceed incrementally, with testing on a real IPFire installation.
+
+## Planned Architecture
+
+The API will run as a standalone Perl daemon.
+
+The initial communication protocol will be WebSocket over TLS (WSS), using TCP port `8444`.
+
+Project structure
+
+```text
+IPFire-API-v2/
+├── bin/
+│   ├── ipfire-api-admin.pl
+│   ├── ipfire-api-clients.pl
+│   └── ipfire-api-daemon.pl
+├── cgi-bin/
+│   ├── api-admin.cgi
+│   └── api.cgi
+├── deploy/
+│   └── ipfire/
+│       ├── EX-ipfire-api-v2.menu
+│       ├── build-package.sh
+│       ├── install.sh
+│       └── ipfire-api-v2
+├── docs/
+│   └── images/
+│       └── ipfire-api-logo-v2.svg
+├── examples/
+│   └── java/
+│       ├── .gitignore
+│       ├── ipfire-events.jar
+│       ├── IPFireEvents.java
+│       └── IPFireEventsWindow.java
+├── lib/
+│   └── IPFire/
+│       └── API/
+│           ├── AdminPage.pm
+│           ├── AdminProtocol.pm
+│           ├── AdminService.pm
+│           ├── Auth.pm
+│           ├── Backups.pm
+│           ├── Certificates.pm
+│           ├── Client.pm
+│           ├── Config.pm
+│           ├── DHCP.pm
+│           ├── Diagnostics.pm
+│           ├── NetworkConfig.pm
+│           ├── NetworkPolicy.pm
+│           ├── NetworkSettings.pm
+│           ├── Pakfire.pm
+│           ├── Protocol.pm
+│           ├── Red.pm
+│           ├── RequestLimit.pm
+│           ├── Server.pm
+│           ├── Services.pm
+│           ├── Smart.pm
+│           ├── System.pm
+│           └── WebSocket.pm
+├── t/
+│   ├── admin-form.t
+│   ├── ipfire-smoke.pl
+│   ├── network-policy.t
+│   ├── server-concurrency.t
+│   └── websocket-frames.t
+├── .gitignore
+├── LICENSE
+├── DEVELOPMENT_LOG.md
+├── DEVELOPMENT_LOG_de.md
+├── README.md
+└── README_de.md
+```
+
+### Module Responsibilities
+
+| Module | Responsibility |
+|---|---|
+| `Auth.pm` | Client tokens, authentication and role lookup |
+| `AdminPage.pm` | Authenticated WebGUI forms for client and network settings |
+| `AdminProtocol.pm` | Local message framing between the CGI and the administration service |
+| `AdminService.pm` | Local administration requests and WebGUI process checks |
+| `Config.pm` | Server configuration, listening address, port and TLS certificate paths |
+| `NetworkPolicy.pm` | Listener address validation and client network checks |
+| `NetworkSettings.pm` | Validation and atomic storage of the management page's network settings |
+| `Server.pm` | TCP/TLS listener, connection handling and event loop |
+| `Client.pm` | Individual client connections and connection state |
+| `WebSocket.pm` | WebSocket handshake, frame processing and protocol control |
+| `Protocol.pm` | JSON message handling, request dispatching and responses |
+| `System.pm` | Read-only system information |
+| `Smart.pm` | Background SMART sampling and in-memory readings |
+| `ipfire-api-daemon.pl` | Main entry point for the API service |
+
+## IPFire Compatibility
+
+Initial dependency checks were performed on:
+
+- IPFire 2.29 Core Update 205
+- Perl 5.42.2
+
+The following modules were confirmed to be available:
+
+| Perl Module | Status |
+|---|---|
+| `IO::Socket::INET` | Available |
+| `IO::Socket::SSL` | Available |
+| `Net::SSLeay` | Available |
+| `IO::Select` | Available |
+| `Digest::SHA` | Available |
+| `MIME::Base64` | Available |
+| `Protocol::WebSocket` | Not available |
+
+JSON support is already used in the existing API v1 implementation.
+
+The initial assessment suggests that a WebSocket server can be implemented without additional Perl packages. This still requires practical verification.
+
+### Manage client access on IPFire
+
+From the repository checkout, use the same local account that runs the daemon:
+
+```sh
+perl bin/ipfire-api-clients.pl add home-assistant
+perl bin/ipfire-api-clients.pl list
+perl bin/ipfire-api-clients.pl revoke home-assistant
+```
+
+`add` creates a client with the `monitoring` role and prints its token once. Store the token in
+the client. The client tool stores a SHA-256 digest in the daemon's private client directory. When adding a
+client for testing, use a separate name such as `smoke-test`.
+
+Clients send `Authorization: Bearer <token>` with their WebSocket upgrade over TLS. Missing,
+invalid and revoked tokens receive HTTP 401. The monitoring role allows `system.ping` and
+`system.info`. Revocation applies to subsequent requests on existing connections and to all new
+connections. The daemon applies additions and revocations without a restart.
+
+### Connection and request limits
+
+The API daemon accepts up to 32 simultaneous connections across all listeners,
+including connections still negotiating TLS or upgrading to WebSocket. Each authenticated token has a
+shared allowance across its connections. A client can send a burst of up to
+10 requests, and the allowance refills by 2 requests per second. When the
+allowance is exhausted, the daemon replies with `rate_limited` for requests
+with a valid ID. The WebSocket stays open so the client can retry later.
+WebSocket control frames do not consume the request allowance.
+
+### Configure allowed client networks
+
+Without saved settings or an explicit override, the daemon listens on `127.0.0.1`.
+For a manual configuration, set
+`IPFIRE_API_HOST` to a specific local IPFire address and set `IPFIRE_API_ALLOWED_NETWORKS`
+to a comma-separated list of IPv4 client networks in CIDR notation.
+For example, replace the documentation addresses below with the IPFire address and the
+client network you want to allow:
+
+```sh
+IPFIRE_API_HOST=192.0.2.1 IPFIRE_API_ALLOWED_NETWORKS=192.0.2.0/24 \
+  perl bin/ipfire-api-daemon.pl
+```
+
+The daemon checks the source IP address of each TCP connection before starting TLS.
+Clients in allowed networks still need a valid token. An explicit network list replaces
+the loopback defaults. Include `127.0.0.0/8` if you use a loopback listener with a custom
+list and want local IPv4 clients to connect. The listener accepts a specific IP address.
+A non-loopback listener requires an explicit network list. Changes to these
+environment variables take effect when the daemon starts. Before upgrading,
+update any manually configured listener address or CIDR list to use IPv4 entries.
+
+### Use the API management page
+
+`/cgi-bin/api.cgi` continues to return JSON for HA-IPFire. The response retains the data
+HA-IPFire reads, and the existing connect, disconnect, upgrade and reboot requests use their
+current API headers. Open **Services → IPFire API v2** in the authenticated IPFire WebGUI
+to manage API v2 clients and allowed networks. The direct address is
+`/cgi-bin/api-admin.cgi`. Copy a new client's token when the page displays it.
+
+The installer below installs the menu entry and the init script.
+**Start** and **Stop** change the current runtime state. **Start at system boot**
+controls the next boot independently. The administration service stays running
+so you can start the API or edit its settings while it is stopped.
+
+The administration service checks the Unix socket peer against the WebGUI user and
+uses the same private client directory as the daemon.
+
+Under **Network access**, select the zones under **Allowed networks**. GREEN is
+preselected for a fresh setup. ORANGE and BLUE are offered when configured.
+Each selected zone enables a listener on that IPFire interface address. The
+listener accepts connections from that zone's configured IPv4 subnet. Both the
+address and the subnet are shown beside the checkbox.
+
+Saving writes the zone selection to `/var/ipfire/api-v2-network.json`. A running API daemon
+automatically reloads its listeners within about one second. Active WebSocket connections
+close when the listener configuration changes, so clients can reconnect. If a new
+listener cannot be opened, the daemon logs the error, keeps its previous listeners
+and retries automatically. IPFire firewall rules still apply and may require access to the API
+port on the zone's own IPFire address. The WebGUI handles its own access.
+A change through the WebGUI replaces any previously saved manual listener and CIDRs.
+Setting `IPFIRE_API_HOST` or `IPFIRE_API_ALLOWED_NETWORKS` selects the manual
+single-listener mode for that process and disables automatic reloads.
+
+### Start both services automatically on IPFire
+
+The installer places the service programs and client management tool in
+`/usr/local/sbin/`, all Perl modules in `/usr/local/lib/API/`, and the CGI
+scripts in `/srv/web/ipfire/cgi-bin/`. The relative symlink
+`/usr/local/lib/IPFire/API -> ../API` maps the Perl namespace for both the
+WebGUI and the services. The installed programs run independently of the source
+checkout. Manage clients from the command line with
+`/usr/local/sbin/ipfire-api-clients.pl`.
+
+Copy `bin/`, `cgi-bin/`, `deploy/ipfire/` and `lib/` to a staging directory
+on IPFire with the same relative layout. The installer preserves any existing
+`/srv/web/ipfire/cgi-bin/api.cgi`. Stop any manually started processes with
+Ctrl+C in their original terminals. For an existing init-managed installation,
+stop it with the old init script before replacing that script. From the staging
+directory, run as root:
+
+```sh
+if [ -x /etc/rc.d/init.d/ipfire-api-v2 ]; then
+    /etc/rc.d/init.d/ipfire-api-v2 stop || exit 1
+fi
+bash -o pipefail -c 'bash deploy/ipfire/install.sh 2>&1 | tee /tmp/ipfire-api-install.log' &&
+/etc/rc.d/init.d/ipfire-api-v2 start &&
+/etc/rc.d/init.d/ipfire-api-v2 status
+```
+
+The installer lists newly created directories, the symbolic link when created,
+and the source and destination of each copied file. `tee` displays the output
+and errors and writes them to `/tmp/ipfire-api-install.log`. `pipefail` keeps an
+installation failure visible to the shell so the following start is skipped.
+
+The init script reads the Apache user from `/etc/httpd/conf/uid.conf`. Existing
+client records and network settings are used from `/var/ipfire/`. The staging
+directory is only needed during installation.
+
+Once both processes are running, enable startup after the network is configured
+and stop the services on shutdown or reboot:
+
+```sh
+ln -s ../init.d/ipfire-api-v2 /etc/rc.d/rc3.d/S99ipfire-api-v2 &&
+ln -s ../init.d/ipfire-api-v2 /etc/rc.d/rc0.d/K20ipfire-api-v2 &&
+ln -s ../init.d/ipfire-api-v2 /etc/rc.d/rc6.d/K20ipfire-api-v2
+```
+
+The boot links start the administration service and honor the API daemon's
+autostart setting. The API autostart is enabled by default. Disabling it creates
+`/etc/sysconfig/ipfire-api-v2.no-autostart`.
+
+Use `/etc/rc.d/init.d/ipfire-api-v2 stop`, `restart` or `status` to manage
+the processes together. A combined restart honors the autostart setting. Use
+`daemon-start` or `daemon-stop` to explicitly control only the API daemon.
+Look for `ipfire-api-admin` and `ipfire-api-daemon` in the
+IPFire system log. After the next IPFire reboot, check `status`, confirm the
+expected listener with `ss -ltnp 'sport = :8444'` and open the management page
+to confirm it can reach the administration service.
+
+### Test the TLS listener on IPFire
+
+The API requires TLS 1.2 or newer. It uses the IPFire WebGUI certificate and
+private key by default. Clients must verify the certificate against a trusted CA
+and check the name they expect to connect to. For a self-signed IPFire certificate,
+use a trusted copy of the public certificate as the CA file. Keep the private
+key on IPFire and restrict read access to the services that need it. Restart the
+daemon after replacing its certificate or key.
+
+For a local test from the repository checkout on IPFire, start the daemon with explicit loopback settings:
+
+```sh
+IPFIRE_API_HOST=127.0.0.1 IPFIRE_API_ALLOWED_NETWORKS=127.0.0.0/8 perl bin/ipfire-api-daemon.pl
+```
+
+From a second shell on the same IPFire host, connect to the listener:
+
+```sh
+openssl s_client -connect 127.0.0.1:8444 \
+  -servername ipfire.local -verify_hostname ipfire.local \
+  -CAfile /etc/httpd/server.crt -verify_return_error </dev/null
+```
+
+Use your IPFire certificate name in place of `ipfire.local`.
+The daemon allows up to five seconds for the TLS handshake and another five seconds for the WebSocket upgrade.
+Stop it with `Ctrl+C` or send `SIGTERM` to the daemon process. The daemon closes its listener and
+client connections, prints `IPFire API v2 stopped`, and exits successfully.
+If the server certificate was issued by a CA, use that CA's certificate for `-CAfile`.
+
+API v2 service logs record lifecycle events, timeouts and general failure
+messages. They omit bearer tokens, token digests and raw client requests.
+
+To check the handshake timeout, open a TCP connection without starting TLS from the second shell on IPFire:
+
+```sh
+time timeout 8 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8444; cat <&3'
+```
+
+Expect the connection to close after about five seconds and the daemon to log `TLS handshake failed: timed out`.
+Run the [API smoke test](#test-the-api-on-ipfire) immediately afterward to confirm that the daemon serves another client.
+
+To test the WebSocket upgrade from the second shell, run:
+
+```sh
+key=$(openssl rand -base64 16)
+read -rs -p 'Client token: ' token
+printf '\n'
+printf 'GET / HTTP/1.1\r\nHost: 127.0.0.1:8444\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nAuthorization: Bearer %s\r\n\r\n' "$key" "$token" |
+  openssl s_client -quiet -connect 127.0.0.1:8444 \
+    -CAfile /etc/httpd/server.crt -verify_return_error
+unset token
+```
+
+Expect `HTTP/1.1 101 Switching Protocols` and a `Sec-WebSocket-Accept` header.
+The daemon keeps the connection open after the upgrade and waits up to 30 seconds for each frame.
+It allows up to five seconds to send each reply frame and closes connections that time out.
+See [Connection and request limits](#connection-and-request-limits) for the limits that apply to this connection.
+The message limit is 64 KiB, including fragmented messages.
+Ping receives Pong, and Close ends the connection.
+
+### Send a JSON request
+
+Send one JSON object per WebSocket text message. Each request has an `id` string of 1 to 128 characters
+and a `method` string. The first method, `system.ping`, accepts no parameters. The `params` field can
+be omitted or set to an empty object.
+
+```json
+{"id":"ping-1","method":"system.ping"}
+```
+
+The reply carries the same ID and a `result` or `error` object. For example:
+
+```json
+{"id":"ping-1","result":{"pong":true}}
+```
+
+Errors contain `code` and `message`. The reply ID is `null` when the request has no valid ID.
+The current error codes are `invalid_json`, `invalid_request`, `method_not_found`, `invalid_params`,
+`access_denied`, `rate_limited` and `internal_error`. If a method fails internally,
+the response carries the request ID and the client can continue using the same connection.
+
+Use `{"id":"info-1","method":"system.info"}` for system information. This method requires the
+`monitoring` role and accepts no parameters.
+
+| Fields | Values |
+| --- | --- |
+| `hostname`, `ipfire_release`, `uptime_seconds`, `kernel_version` | Host name, IPFire release, whole seconds since boot and running kernel |
+| `architecture`, `cpu_model`, `cpu_count`, `model`, `vendor`, `virtual` | Hardware information from Fireinfo, with the kernel architecture as a fallback |
+| `cpu.total`, `cpu.idle` | Cumulative CPU ticks from `/proc/stat`. Idle includes I/O wait. |
+| `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached` | Bytes from `/proc/meminfo` |
+| `disk.root` | `total`, `used` and `available` in bytes, plus `use_percent` |
+| `disk.sda` | Completed reads and writes, sectors read and written, I/O in progress and I/O time in milliseconds, from `/proc/diskstats` |
+| `smart` | Cached SMART health and supported readings for `/dev/sda`, with `sampled_at` in Unix seconds |
+| `sensors` | Optional hardware readings with the original `sensors -j` structure |
+
+Unavailable readings are `null`. For example, `disk.sda` is `null` when the system has no `sda` device.
+Root filesystem readings may be shared for up to five seconds across connections.
+SMART is sampled in the background at startup and then at most once per hour,
+including after a failed check. `smart` is `null` until a sample is available.
+Later failed or skipped checks retain the last reading and its timestamp.
+The sensor uses `smartctl -n standby` to skip checks in standby where supported.
+It reports temperature in °C, power-on hours, power cycles and the SMART error-log
+count when available.
+The daemon shares one `sensors -j` result across clients for up to a minute.
+The `sensors` field is omitted if the command is unavailable or returns no usable readings.
+
+Use `{"id":"traffic-1","method":"red.traffic"}` to read the cumulative RED receive and transmit byte counters. The method requires the `monitoring` role and accepts no parameters. It uses the interface named in `/var/ipfire/red/iface` and reads the same Linux counters as `api.cgi`.
+
+```json
+{"id":"traffic-1","result":{"rx_bytes":1048576,"tx_bytes":262144}}
+```
+
+Both values are `null` when the interface or either counter is unavailable. Clients can calculate rates from successive samples and should discard a rate interval if a counter decreases.
+
+Use `{"id":"net-1","method":"network.interfaces"}` to read the RED, GREEN, ORANGE and
+BLUE zone flags and their assigned interfaces. The flags describe configured zones
+based on Fireinfo, with the Ethernet device assignments as a fallback.
+The `interfaces` object is keyed by zone. Each present device provides `device`,
+`rx_bytes`, `tx_bytes` and hardware and link details when available:
+
+| Fields | Values |
+| --- | --- |
+| `mac_address`, `mtu`, `operstate` | Interface address, MTU in bytes and Linux operational state |
+| `speed_mbps`, `duplex`, `link_detected` | Current link speed, duplex and carrier from sysfs |
+| `vendor_id`, `device_id`, `bus_info` | Hardware identifiers and bus address |
+| `driver`, `driver_version`, `firmware_version` | Driver and firmware information |
+| `supported_link_modes`, `advertised_link_modes`, `link_partner_advertised_link_modes`, `max_supported_speed_mbps` | Supported and advertised link modes, and maximum supported speed |
+| `supports_auto_negotiation`, `auto_negotiation` | Auto-negotiation capability and setting |
+
+An absent device or unavailable value is `null`. Optional physical NIC
+details from `ethtool` may be shared for up to one minute across connections.
+The method requires `monitoring` and accepts no parameters.
+
+`{"id":"leases-1","method":"dhcp.leases"}` reads the latest complete IPv4 lease
+record per IP from `/var/state/dhcp/dhcpd.leases`. The result's `leases` array
+includes expired, active and indefinite leases. Each entry includes the IP, MAC,
+hostname, available timestamps, binding states and the original record in
+`lease_lines`, an array of lines without line endings.
+`uid_hex` contains the DHCP client identifier as colon-separated lowercase hex
+bytes, or `null` if it is unavailable. `hostname` uses `client-hostname` first,
+then `ClientHostName` when present.
+`status` and `expired` describe expiry. `binding_state` is the server's
+recorded state. Clients choose what to display. An unreadable file yields
+`"leases":null`, and a readable file without records yields `"leases":[]`.
+The method requires `monitoring` and accepts no parameters.
+
+`{"id":"traffic-all","method":"network.traffic"}` returns the interface name and
+cumulative `rx_bytes` and `tx_bytes` for each zone in an `interfaces` object.
+RED uses the active WAN interface from `/var/ipfire/red/iface`, as does `red.traffic`.
+GREEN, ORANGE and BLUE use their Ethernet device assignments. An unavailable
+interface or counter is `null`. The method requires `monitoring` and accepts
+no parameters.
+
+The parameterless methods `services.status` and `addons.status` require the
+`monitoring` role. Subscribe to events with the same names for an initial
+snapshot and updates when the data changes.
+
+`services.status` returns the v1 system service names in `services`, with
+boolean values for running and stopped. `addons.status` returns installed
+Pakfire add-ons by package name in `addons`, with `version`, `release`,
+an overall `running` flag and a `services` map. An add-on is running if
+any of its services is running. Packages without services have
+`running: null`. Unavailable states are `null`. The daemon samples the
+add-ons in the background about once a minute. `addons` is `null` until
+the first sample is ready or if the installed package database is unavailable.
+
+The parameterless method `updates.status` requires the `monitoring` role.
+The event with the same name sends an initial snapshot and then reports changes.
+
+`pakfire_version` identifies the Pakfire version and architecture. `core`
+contains the IPFire version and the installed and available Core Update
+releases. `core_update` and `package_updates` report whether a Core Update is
+available and how many installed packages have a newer release. `available`
+lists the Core Update and package updates with their respective releases and
+versions. An empty list means there are no updates. If the catalog cannot be
+read or interpreted in full, `available` is `null`. The core and package
+summaries remain independently available when their sources can be read.
+
+`operation.status` reports whether Pakfire is idle, running or unknown based
+on its native lock marker. A running Pakfire operation has a `started_at`
+timestamp from that marker and can include a catalog refresh. `reboot_required`
+reflects IPFire's reboot marker. All values come from local Pakfire and IPFire
+files. Requests do not refresh the catalog.
+
+The parameterless methods `network.dns` and `network.hosts` require the
+`monitoring` role. The subscriptions with the same names send an initial snapshot
+and then report changes.
+
+`network.dns` returns `settings` for the DNS transport, ISP DNS and both
+Safe Search options. `configured_servers` lists manual and known ISP resolvers,
+including disabled entries. `enabled_servers` lists the enabled resolvers.
+Manual entries may include a TLS hostname and a remark. The resolver lists
+describe the configuration and do not indicate reachability.
+
+`network.hosts` lists the static host entries, including disabled entries, in
+`hosts`. Each entry contains its IP address, hostname, fully qualified name,
+optional domain and the PTR and enabled flags. An unreadable hosts file yields
+`"hosts":null`. A readable file without entries yields `"hosts":[]`.
+
+For the optional IPFire add-on `apcupsd`, `addons.status` includes UPS data
+under `addons.apcupsd.ups`. It reports status, charge, estimated runtime,
+load, model and name. The Java client displays this data under **Add-ons**.
+
+The methods below require `monitoring`, take no parameters and have
+events with the same names. An event sends an initial snapshot and subsequent
+changes.
+
+| Method | Result |
+| --- | --- |
+| `network.vlans` | `vlans` lists the VLANs configured through IPFire's zones, their IDs, parents, zone interfaces and MAC addresses. |
+| `network.neighbors` | `neighbors` lists IPv4 addresses, interfaces, MAC addresses and kernel neighbor states. |
+| `network.routes` | `routes` and `ipsec_routes` contain the main IPv4 routing table and table 220. A missing IPsec table yields an empty array. |
+| `certificates.status` | `apache` describes the certificate served by the local web UI on port 444. `openvpn.clients` gives client certificate statuses and expiry dates from the OpenVPN CA index. |
+| `backups.list` | `system`, `addons` and `isos` list names, byte sizes and modification times. `addons_available` lists add-ons with backup support. |
+
+The daemon samples the kernel tables and certificate data every 30 seconds
+in the background. Until a sample is available, values can be `null` or
+`unavailable`. The Java client groups the network methods under **Netzwerk**
+and the other two under **Zertifikate, Backups**.
+
+### Subscribe to monitoring events
+
+An authenticated monitoring client can subscribe on its WebSocket connection.
+
+```json
+{"id":"watch-1","method":"events.subscribe","params":{"event":"system.info"}}
+```
+
+The reply is `{"id":"watch-1","result":{"event":"system.info","subscribed":true}}`.
+The daemon sends the first system snapshot immediately after confirming the
+subscription, then about once a minute. Call `system.info` directly for a
+fresh snapshot on demand. A notification carries an event name and data, with no
+request ID. The data has the same fields as the `system.info` method. This example
+shows only the original fields.
+
+```json
+{"event":"system.info","data":{"hostname":"ipfire","ipfire_release":"IPFire","uptime_seconds":3600}}
+```
+
+Subscribe to `red.status` to monitor the RED interface:
+
+```json
+{"id":"watch-red","method":"events.subscribe","params":{"event":"red.status"}}
+```
+
+The daemon sends the current RED status after confirming the subscription. It
+then checks approximately every five seconds and sends an event when the
+status, connection timestamp, profile, WAN IPv4 address or hostname changes.
+Get a fresh snapshot at any time with the parameterless method
+`{"id":"red-now","method":"red.status"}` (requires the `monitoring` role).
+
+```json
+{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test"}}
+```
+
+The status is `connected` while IPFire's active marker exists and
+`connecting` if only the keepconnected marker and a running `pppd` are
+present. The other states are `disconnected` and `unknown`.
+`connected_since` is the active marker's modification time in Unix seconds.
+`duration` gives the elapsed seconds at the time of the snapshot. The timer
+alone does not trigger events. The profile comes from IPFire's PPP settings
+and can be `null`. The WAN IPv4 address comes from IPFire's RED connection,
+which can be behind NAT. The hostname is resolved in the background and can
+be `null` until a name is available.
+
+Subscribe to `red.traffic` to receive the current byte counters after the subscription is confirmed and then about every five seconds, including when the counters are unchanged.
+
+```json
+{"id":"watch-traffic","method":"events.subscribe","params":{"event":"red.traffic"}}
+{"event":"red.traffic","data":{"rx_bytes":1048576,"tx_bytes":262144}}
+```
+
+Subscribe to `network.interfaces` for an initial snapshot and an update about once
+a minute. The event data matches the method response.
+
+Subscribe to `network.traffic` for an initial sample and further updates about
+every five seconds. The Java client's **Verkehr** filter shows this event as well
+as `red.traffic`.
+
+The `dhcp.leases` subscription sends an initial snapshot and updates about once
+a minute. The Java client has a **DHCP** filter and accepts messages of up to
+1,048,576 characters.
+
+Call `events.unsubscribe` with the same `params` to stop notifications.
+Each event can be subscribed to and unsubscribed from independently.
+Pass `{"event":"*"}` as `params` to subscribe to or unsubscribe from all
+monitoring events offered by the server. Notifications keep their individual event names.
+Repeated subscribe and unsubscribe requests are safe. Each subscription belongs
+to its connection. A client must subscribe again after reconnecting. The daemon
+checks the client token before queuing each notification.
+
+### Run the Java event client
+
+A simple graphical Java client is available for testing IPFire API v2. It
+connects over WSS and displays subscription replies and JSON notifications.
+It uses only the Java standard library.
+Download the [example JAR](examples/java/ipfire-events.jar) and run it on Java
+11 or later with `java -jar ipfire-events.jar`. To build the client from source,
+use a JDK:
+
+```sh
+cd examples/java
+javac -encoding UTF-8 --release 11 -d build/classes IPFireEvents.java IPFireEventsWindow.java
+jar --create --file build/ipfire-events.jar --main-class IPFireEvents -C build/classes .
+```
+
+Open the graphical client from a desktop session:
+
+```sh
+java -jar build/ipfire-events.jar
+```
+
+Enter the WebSocket URL, for example `wss://ipfire.local:8444/`, and paste the
+token into the masked token field. If IPFire uses a self-signed certificate,
+select a trusted copy of its public certificate in the certificate field.
+The certificate dialog shows PEM files by default. Choose **All files** to
+select a certificate with a different extension.
+
+The graphical and command-line clients subscribe to all monitoring events,
+including new events offered by the server. **Alle verfügbaren** shows every
+incoming message. **System**, **RED-Status**, **Verkehr**, and **Netzwerk** filter incoming
+events in the graphical display. You can change the filter while connected.
+The wildcard subscription requires an updated API v2 daemon.
+
+If the connection drops after a successful connection, the graphical client
+retries with an increasing delay of up to 30 seconds and restores the
+subscription. **Trennen** cancels retries. A rejected token or a certificate
+error stops the retry cycle so the connection settings can be corrected.
+
+Passing the URL when launching the JAR selects the command-line mode:
+
+```sh
+java -jar build/ipfire-events.jar wss://ipfire.local:8444/ ipfire-public.pem
+```
+
+Use a trusted copy of the public server certificate for a self-signed IPFire
+certificate, or pass the issuing CA certificate in PEM format. Omit the second
+argument to use Java's default trust store. Java verifies the server name in
+either case. Enter the client token when prompted. The client also accepts the
+token on standard input for non-interactive use. Press Ctrl+C to close the client.
+
+### Test the API on IPFire
+
+Start the daemon with the loopback test settings above in the first SSH session. In a second Bash session on IPFire, run
+this from the repository checkout and enter a valid client token:
+
+```sh
+read -rs -p 'Client token: ' token
+printf '\n'
+printf '%s\n' "$token" | perl -Ilib t/ipfire-smoke.pl ipfire.local
+unset token
+```
+
+Replace `ipfire.local` with the name on your IPFire certificate.
+To test the running service on GREEN, pass its listener IP as the second argument,
+for example `perl -Ilib t/ipfire-smoke.pl ipfire.local 192.168.0.254`.
+If a CA issued the certificate, pass the CA certificate path as the third argument.
+Expect the verified TLS version, `Upgrade OK`, `Pong OK`, `system.ping OK`, the system information in JSON,
+`system.info OK` and `Close OK`.
+
+On IPFire, run the concurrency test from the repository with `perl -Ilib t/server-concurrency.t`.
+It starts its own daemon on a free loopback port and uses a temporary certificate generated with
+OpenSSL. It checks that an unfinished TLS handshake and a partial WebSocket frame leave other
+clients able to get a response. It also checks shutdown with `SIGTERM` and reuse of the listening
+port, rejects missing and invalid tokens, verifies live revocation, and checks that
+two configured zone listeners share the same port with separate source networks.
+It also checks TLS versions, certificate trust, hostname verification and the
+absence of credentials in the daemon log.
+
+Run the full test suite on development systems with `prove -l t`.
+
+| Environment variable | Default |
+|---|---|
+| `IPFIRE_API_HOST` | `127.0.0.1` |
+| `IPFIRE_API_ALLOWED_NETWORKS` | `127.0.0.0/8` for loopback listeners |
+| `IPFIRE_API_PORT` | `8444` |
+| `IPFIRE_API_CERT_FILE` | `/etc/httpd/server.crt` |
+| `IPFIRE_API_KEY_FILE` | `/etc/httpd/server.key` |
+| `IPFIRE_API_CLIENT_DIR` | `/var/ipfire/api-v2-clients` |
+| `IPFIRE_API_NETWORK_SETTINGS_FILE` | `/var/ipfire/api-v2-network.json` |
+| `IPFIRE_API_ADMIN_SOCKET` | `/run/ipfire-api-v2-admin/control.sock` |
+
+## Development Roadmap
+
+### Phase 1 — Project Foundation
+
+- [x] Create the GitHub repository.
+- [x] Create the `develop` branch.
+- [x] Define the initial architecture.
+- [x] Create the project directory structure.
+- [x] Check Perl and TLS dependencies on IPFire Core 205.
+- [x] Create the initial `Config.pm` module.
+- [x] Create the initial `Server.pm` skeleton.
+- [x] Implement `ipfire-api-daemon.pl`.
+- [x] Verify Perl syntax and module loading.
+- [x] Confirm usable TLS certificate and private key paths.
+- [x] Implement configurable listening address and port.
+
+### Phase 2 — TLS Server
+
+- [x] Implement the TLS listener.
+- [x] Accept incoming client connections.
+- [x] Implement connection timeouts and error handling.
+- [x] Verify TLS handshake timeout and successful handling of the next client on IPFire Core Update 205.
+- [x] Use non-blocking TLS operations with `IO::Select`.
+- [x] Support multiple simultaneous clients and verify them over TLS on Linux loopback.
+- [x] Verify multiple simultaneous clients on IPFire Core Update 205.
+- [x] Implement clean startup and shutdown.
+- [x] Verify startup, SIGTERM shutdown, client disconnect and port reuse on IPFire Core Update 205.
+- [x] Verify a TLS 1.3 handshake on IPFire over loopback.
+
+### Phase 3 — WebSocket Protocol
+
+- [x] Implement the HTTP WebSocket upgrade handshake.
+- [x] Validate the `Sec-WebSocket-Key` header.
+- [x] Generate the `Sec-WebSocket-Accept` response.
+- [x] Verify the HTTP upgrade over TLS on IPFire.
+- [x] Parse client frames and encode server control frames.
+- [x] Support client masking and fragmented messages.
+- [x] Implement Ping/Pong frames.
+- [x] Implement Close frames and connection cleanup.
+- [x] Enforce message size limits and protocol validation.
+- [x] Verify Ping/Pong and Close over TLS on IPFire.
+- [x] Verify the WebSocket connection and both JSON methods with `wscat` on Debian 13 over local TLS.
+
+### Phase 4 — JSON API Protocol
+
+- [x] Define a consistent JSON message format.
+- [x] Implement request and response identifiers.
+- [x] Implement structured error responses.
+- [x] Add a basic `system.ping` request.
+- [x] Verify `system.ping` and its response ID over TLS on IPFire.
+- [x] Add an initial read-only `system.info` request.
+- [x] Verify `system.info` over TLS on IPFire Core Update 205.
+- [x] Dispatch requests by method name.
+- [x] Add automated protocol tests.
+
+### Phase 5 — Authentication and Security
+
+- [x] Require an individual bearer token for each client.
+- [x] Define a read-only monitoring role and check its permissions for each request.
+- [x] Add local commands to create, list and revoke client access.
+- [x] Verify client authentication and revocation on IPFire Core Update 205.
+- [x] Restrict the listener to a specific address and apply a client network allowlist before TLS.
+- [x] Verify on IPFire Core Update 205 that the allowlist admits an approved loopback address and closes an unlisted connection before TLS.
+- [x] Limit simultaneous connections and rate-limit API requests per authenticated client across all its connections.
+- [x] Verify on IPFire Core Update 205 that connections using the same token share the request limit, other tokens remain unaffected and requests succeed again after refill.
+- [x] Review API v2 input validation and error handling. Test malformed upgrades, method failures and network form validation.
+- [x] Verify on IPFire Core Update 205 that the management page saves the GREEN selection and the API continues to listen on the GREEN address.
+- [x] Review API v2 logging and verify that daemon logs omit tokens and token digests.
+- [x] Require TLS 1.2 or newer and test certificate trust and hostname verification.
+- [x] Verify on IPFire Core Update 205 that TLS 1.2 and 1.3 work, TLS 1.1 is rejected, the client rejects untrusted or mismatched test certificates, and the daemon log omits test tokens and their digests.
+
+### Phase 6 — Monitoring and Events
+
+- [x] Implement client subscriptions to `system.info`.
+- [x] Define event message formats.
+- [x] Implement server-initiated notifications.
+- [x] Verify on IPFire that a subscriber receives `system.info` and stops receiving events after unsubscribe.
+- [x] Verify that the graphical Java client subscribes to `system.info` over WSS and displays periodic events from IPFire Core Update 205.
+- [x] Add RED interface status notifications with an initial snapshot and change detection.
+- [x] Verify the initial RED status and simulated status changes on IPFire.
+- [x] Clear subscriptions when their WebSocket connection closes.
+- [x] Verify on IPFire that the Java GUI reconnects and restores the selected subscriptions.
+- [x] Verify the PEM file filter in the Java GUI certificate dialog.
+- [ ] Evaluate MQTT as a possible future event interface.
+
+### Phase 7 — IPFire Integration
+
+#### 7.1 Define the API v2 feature scope
+
+- [x] Inventory the read-only functions and management operations available through API v1 (`api.cgi`) and identify their verified consumers. See the [API v1 inventory](docs/api-v1-inventory.md).
+- [x] Include all v1 read-only data in the v2 migration scope.
+- [ ] Determine the migration order and record the v2 method or event, required permission and acceptance test for each feature.
+- [ ] Prioritize new v2 capabilities separately, using client needs and community feedback to define the scope of each release.
+
+#### 7.2 Migrate API v1 monitoring to v2
+
+- [ ] Identify reusable IPFire system interfaces and functions.
+- [ ] Implement the required read-only v2 methods and events for system information, RED connection status, traffic, network, DHCP leases, services, add-ons and update status. Build on the existing `system.info` and `red.status` events.
+- [ ] Compare the v2 data with API v1 on IPFire and verify that it covers the agreed monitoring scope and the data HA-IPFire needs.
+
+#### 7.3 Extend user and client access management
+
+- [ ] Define which permissions users and API clients need for monitoring and management, starting from the existing read-only monitoring role.
+- [ ] Extend the management page to assign roles and manage client credentials, including token rotation and revocation.
+- [ ] Test that each role can perform its permitted operations and is denied the others. Verify that existing monitoring clients retain their read-only access.
+
+#### 7.4 Migrate approved API v1 management operations
+
+- [ ] Decide the v2 treatment of the four v1 operations: connect RED, disconnect RED, upgrade IPFire and reboot IPFire.
+- [ ] After the permission model is in place, implement the operations approved in the feature scope. Define validation, permission checks, and how clients get confirmation or failure status.
+- [ ] Verify the approved operations on IPFire before enabling them for clients.
+
+#### 7.5 Install and operate API v2 on IPFire
+
+- [x] Add a SysV init script and document boot and shutdown integration.
+- [x] Verify that both services start after reboot on IPFire Core Update 205, the API listens on the saved GREEN address and the management page reaches the administration service.
+- [x] Provide a dedicated `api-admin.cgi` management page for API v2 client access and allowed networks.
+- [x] Add a Services menu entry and separate API daemon runtime and autostart controls.
+- [x] Verify that the management page loads in the native IPFire WebGUI.
+- [x] Verify that HA-IPFire still receives the monitoring data it needs from `api.cgi`.
+- [x] Verify that creating a client in the IPFire WebGUI displays its token.
+- [x] Verify that deleting a client through the IPFire WebGUI removes it from the client list.
+- [x] Verify automatic application of network settings saved through the WebGUI on IPFire.
+- [ ] Document installation and configuration.
+
+### Phase 8 — Future Compatibility
+
+- [ ] Verify with HA-IPFire that the migrated API v2 monitoring functions cover the required data.
+- [ ] Add connection checks and fallbacks to HA-IPFire in the order below.
+- [ ] Expand the API based on testing and community feedback.
+
+| Priority | Interface | When HA-IPFire uses it |
+|---|---|---|
+| Primary | API v2 | When HA-IPFire can connect to API v2 and use it for monitoring |
+| First fallback | `api.cgi` | When API v2 is unavailable or unusable and `api.cgi` works |
+| Second fallback | `speed.cgi` | When neither API v2 nor `api.cgi` is usable. This provides basic RED interface traffic monitoring. |
+
+### Long-term IPFire Coverage
+
+- Complete the migration of API v1 information and extend coverage to other information available in a standard IPFire installation.
+- Add read and management access to standard IPFire settings incrementally.
+- Make the logs of a standard IPFire installation accessible for analysis by clients.
+
+## Development Notes
+
+HA-IPFire is one client of the API. Its integration will be adapted once API v2 provides the
+monitoring features it needs. `api.cgi` remains a compatibility fallback for existing
+installations and receives necessary maintenance and bug fixes.
+
+The API v2 is being developed incrementally. Features, interfaces and implementation details may change during development.
+
+The first milestone is a minimal, TLS-protected WebSocket server capable of accepting a connection and responding to a simple JSON request.
+
+## License
+
+GPL-3.0

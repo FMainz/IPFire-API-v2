@@ -6,11 +6,13 @@ use warnings;
 use Exporter 'import';
 use JSON::PP;
 
+use IPFire::API::Backups qw(backups_list);
 use IPFire::API::DHCP qw(dhcp_leases);
+use IPFire::API::Diagnostics qw(network_neighbors network_routes certificates_status);
 use IPFire::API::NetworkConfig qw(network_dns network_hosts);
 use IPFire::API::Pakfire qw(updates_status);
 use IPFire::API::Services qw(services_status addons_status);
-use IPFire::API::System qw(system_info red_status red_traffic network_interfaces network_traffic);
+use IPFire::API::System qw(system_info red_status red_traffic network_interfaces network_traffic network_vlans);
 
 our @EXPORT_OK = qw(handle_request event_data encode_event);
 
@@ -24,6 +26,11 @@ my %events = (
     'network.dns' => \&network_dns,
     'network.hosts' => \&network_hosts,
     'network.traffic' => \&network_traffic,
+    'network.vlans' => \&network_vlans,
+    'network.neighbors' => \&network_neighbors,
+    'network.routes' => \&network_routes,
+    'certificates.status' => \&certificates_status,
+    'backups.list' => \&backups_list,
     'dhcp.leases' => \&dhcp_leases,
     'services.status' => \&services_status,
     'addons.status' => \&addons_status,
@@ -38,6 +45,11 @@ my %methods = (
     'network.dns' => ['monitoring', \&network_dns],
     'network.hosts' => ['monitoring', \&network_hosts],
     'network.traffic' => ['monitoring', \&network_traffic],
+    'network.vlans' => ['monitoring', \&network_vlans],
+    'network.neighbors' => ['monitoring', \&network_neighbors],
+    'network.routes' => ['monitoring', \&network_routes],
+    'certificates.status' => ['monitoring', \&certificates_status],
+    'backups.list' => ['monitoring', \&backups_list],
     'dhcp.leases' => ['monitoring', \&dhcp_leases],
     'services.status' => ['monitoring', \&services_status],
     'addons.status' => ['monitoring', \&addons_status],

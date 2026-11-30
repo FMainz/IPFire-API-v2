@@ -73,6 +73,7 @@ final class IPFireEventsWindow extends JPanel {
     private final JRadioButton servicesTopic = new JRadioButton("Dienste");
     private final JRadioButton addonsTopic = new JRadioButton("Add-ons");
     private final JRadioButton updatesTopic = new JRadioButton("Updates");
+    private final JRadioButton diagnosticsTopic = new JRadioButton("Zertifikate, Backups");
     private transient WebSocket socket;
     private transient IPFireEvents.EventListener connectedListener;
     private transient Session session;
@@ -178,18 +179,19 @@ final class IPFireEventsWindow extends JPanel {
         topics.add(new JLabel("Abonnieren:"));
         ButtonGroup selection = new ButtonGroup();
         for (JRadioButton option : new JRadioButton[] {allTopics, systemTopic, redTopic, trafficTopic,
-                networkTopic, dhcpTopic, servicesTopic, addonsTopic, updatesTopic}) {
+                networkTopic, dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic}) {
             selection.add(option);
             topics.add(option);
         }
         systemTopic.setToolTipText("system.info");
         redTopic.setToolTipText("red.status");
         trafficTopic.setToolTipText("network.traffic, red.traffic");
-        networkTopic.setToolTipText("network.interfaces, network.dns, network.hosts");
+        networkTopic.setToolTipText("network.interfaces, network.dns, network.hosts, network.vlans, network.neighbors, network.routes");
         dhcpTopic.setToolTipText("dhcp.leases");
         servicesTopic.setToolTipText("services.status");
         addonsTopic.setToolTipText("addons.status");
         updatesTopic.setToolTipText("updates.status");
+        diagnosticsTopic.setToolTipText("certificates.status, backups.list");
 
         JScrollPane scroller = new JScrollPane(
             topics, JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
@@ -244,11 +246,14 @@ final class IPFireEventsWindow extends JPanel {
             || (redTopic.isSelected() && event.equals("red.status"))
             || (trafficTopic.isSelected() && (event.equals("network.traffic") || event.equals("red.traffic")))
             || (networkTopic.isSelected() && (event.equals("network.interfaces")
-                || event.equals("network.dns") || event.equals("network.hosts")))
+                || event.equals("network.dns") || event.equals("network.hosts") || event.equals("network.vlans")
+                || event.equals("network.neighbors") || event.equals("network.routes")))
             || (dhcpTopic.isSelected() && event.equals("dhcp.leases"))
             || (servicesTopic.isSelected() && event.equals("services.status"))
             || (addonsTopic.isSelected() && event.equals("addons.status"))
-            || (updatesTopic.isSelected() && event.equals("updates.status"));
+            || (updatesTopic.isSelected() && event.equals("updates.status"))
+            || (diagnosticsTopic.isSelected() && (event.equals("certificates.status")
+                || event.equals("backups.list")));
     }
 
     static String eventName(String message) {

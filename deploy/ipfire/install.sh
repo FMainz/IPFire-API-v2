@@ -2,7 +2,21 @@
 set -euo pipefail
 umask 022
 
-source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ -d $script_dir/files ]]; then
+    modules=$script_dir/files/usr/local/lib/API
+    programs=$script_dir/files/usr/local/sbin
+    cgi=$script_dir/files/srv/web/ipfire/cgi-bin
+    menu=$script_dir/files/var/ipfire/menu.d
+    init=$script_dir/files/etc/rc.d/init.d
+else
+    source_dir=$(cd -- "$script_dir/../.." && pwd)
+    modules=$source_dir/lib/IPFire/API
+    programs=$source_dir/bin
+    cgi=$source_dir/cgi-bin
+    menu=$script_dir
+    init=$script_dir
+fi
 dest=${DESTDIR:-}
 owner=()
 if [[ -z $dest ]]; then
@@ -22,18 +36,25 @@ if [[ -e $namespace || -L $namespace ]]; then
     fi
 fi
 
-mkdir -p -- \
+printf 'Installing IPFire API v2 in %s\n' "${dest:-/}"
+mkdir -pv -- \
     "$dest/usr/local/lib/API" "$dest/usr/local/lib/IPFire" "$dest/usr/local/sbin" \
     "$dest/srv/web/ipfire/cgi-bin" "$dest/var/ipfire/menu.d" "$dest/etc/rc.d/init.d"
 if [[ ! -L $namespace ]]; then
-    ln -s ../API "$namespace"
+    ln -sv ../API "$namespace"
 fi
 
-install "${owner[@]}" -m 0644 "$source_dir"/lib/IPFire/API/*.pm "$dest/usr/local/lib/API/"
-install "${owner[@]}" -m 0755 \
-    "$source_dir/bin/ipfire-api-daemon.pl" "$source_dir/bin/ipfire-api-admin.pl" \
-    "$source_dir/bin/ipfire-api-clients.pl" "$dest/usr/local/sbin/"
-install "${owner[@]}" -m 0755 \
-    "$source_dir/cgi-bin/api.cgi" "$source_dir/cgi-bin/api-admin.cgi" "$dest/srv/web/ipfire/cgi-bin/"
-install "${owner[@]}" -m 0644 "$source_dir/deploy/ipfire/EX-ipfire-api-v2.menu" "$dest/var/ipfire/menu.d/"
-install "${owner[@]}" -m 0755 "$source_dir/deploy/ipfire/ipfire-api-v2" "$dest/etc/rc.d/init.d/"
+install -v "${owner[@]}" -m 0644 "$modules"/*.pm "$dest/usr/local/lib/API/"
+install -v "${owner[@]}" -m 0755 \
+    "$programs/ipfire-api-daemon.pl" "$programs/ipfire-api-admin.pl" \
+    "$programs/ipfire-api-clients.pl" "$dest/usr/local/sbin/"
+install -v "${owner[@]}" -m 0755 "$cgi/api-admin.cgi" "$dest/srv/web/ipfire/cgi-bin/"
+legacy=$dest/srv/web/ipfire/cgi-bin/api.cgi
+if [[ -e $legacy || -L $legacy ]]; then
+    printf 'Keeping existing %s\n' "$legacy"
+elif [[ -f $cgi/api.cgi && ! -d $script_dir/files && -z ${IPFIRE_V2_PACKAGE_BUILD:-} ]]; then
+    install -v "${owner[@]}" -m 0755 "$cgi/api.cgi" "$legacy"
+fi
+install -v "${owner[@]}" -m 0644 "$menu/EX-ipfire-api-v2.menu" "$dest/var/ipfire/menu.d/"
+install -v "${owner[@]}" -m 0755 "$init/ipfire-api-v2" "$dest/etc/rc.d/init.d/"
+printf 'IPFire API v2 files installed successfully.\n'

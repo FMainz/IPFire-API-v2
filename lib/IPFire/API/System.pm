@@ -14,7 +14,7 @@ use IPFire::API::Config qw(get_config);
 use IPFire::API::Red qw(red_status);
 use IPFire::API::Smart qw(smart_snapshot);
 
-our @EXPORT_OK = qw(system_info red_status red_traffic network_interfaces network_traffic);
+our @EXPORT_OK = qw(system_info red_status red_traffic network_interfaces network_traffic network_vlans);
 
 my $root_usage;
 my $root_usage_expires = 0;
@@ -213,6 +213,51 @@ sub network_traffic {
 sub _red_wan_device {
     my $directory = $ENV{IPFIRE_API_RED_DIRECTORY} // '/var/ipfire/red';
     return _first_line("$directory/iface");
+}
+
+sub network_vlans {
+    my $file_path = $ENV{IPFIRE_API_VLANS_FILE} // '/var/ipfire/ethernet/vlans';
+    return { vlans => undef } unless open my $file, '<', $file_path;
+    my %settings;
+    while (my $line = <$file>) {
+        my ($key, $value) = $line =~ /\A\s*([A-Z_]+)\s*=\s*(.*?)\s*\z/;
+        $settings{$key} = $value =~ s/\A(['"])(.*)\1\z/$2/r if defined $key;
+    }
+
+    my $net = $ENV{IPFIRE_API_NET_DIRECTORY} // '/sys/class/net';
+    my $devices = _ethernet_devices() // {};
+    my %parents;
+    if (opendir(my $dir, $net)) {
+        for my $device (sort readdir $dir) {
+            next unless _valid_interface($device);
+            # VLAN interfaces can inherit the parent's MAC address.
+            my $ifindex = _first_line("$net/$device/ifindex");
+            my $iflink = _first_line("$net/$device/iflink");
+            next if defined($ifindex) && defined($iflink) && $ifindex ne $iflink;
+            my $mac = _first_line("$net/$device/address");
+            $parents{lc $mac} //= $device if defined $mac;
+        }
+    }
+    my $mac_pattern = qr/\A(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\z/i;
+    my @vlans;
+    for my $zone (qw(red green orange blue)) {
+        my $key = uc $zone;
+        my $id = $settings{$key . '_VLAN_ID'};
+        next unless defined($id) && $id =~ /\A[0-9]{1,4}\z/ && $id >= 1 && $id <= 4094;
+        my $parent = $settings{$key . '_PARENT_DEV'};
+        my $parent_mac = defined($parent) && $parent =~ $mac_pattern ? lc $parent : undef;
+        my $parent_device = defined($parent_mac) ? $parents{$parent_mac}
+            : _valid_interface($parent) && -d "$net/$parent" ? $parent : undef;
+        my $device = $devices->{$zone};
+        my $mac = $settings{$key . '_MAC_ADDRESS'};
+        push @vlans, {
+            zone => $zone, vlan_id => 0 + $id, parent_device => $parent_device,
+            parent_mac_address => $parent_mac, zone_device => $device,
+            zone_interface_present => defined($device) && -d "$net/$device" ? JSON::PP::true : JSON::PP::false,
+            mac_address => defined($mac) && $mac =~ $mac_pattern ? lc $mac : undef,
+        };
+    }
+    return { vlans => \@vlans };
 }
 
 sub _ethernet_devices {

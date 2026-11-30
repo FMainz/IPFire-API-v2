@@ -38,7 +38,7 @@ my $cert = "$tmp/server.crt";
 my $key = "$tmp/server.key";
 my $generated = system('openssl', 'req', '-x509', '-newkey', 'ec',
     '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '1',
-    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
+    '-subj', '/CN=localhost', '-set_serial', '3', '-addext', 'subjectAltName=DNS:localhost',
     '-keyout', $key, '-out', $cert);
 skip_all('OpenSSL command unavailable') if $generated == -1;
 die "Could not create test certificate\n" if $generated;
@@ -64,6 +64,13 @@ local %ENV = (%ENV,
     IPFIRE_API_ADDONCTRL_FILE => "$tmp/addonctrl",
     IPFIRE_API_RED_RESOLVER_FILE => "$tmp/resolve-red",
     IPFIRE_API_NET_DIRECTORY => "$tmp/net",
+    IPFIRE_API_VLANS_FILE => "$tmp/vlans",
+    IPFIRE_API_IP_FILE => "$tmp/ip",
+    IPFIRE_API_APCACCESS_FILE => "$tmp/apcaccess",
+    IPFIRE_API_OPENVPN_CERT_DIR => "$tmp/ovpn",
+    IPFIRE_API_WEBGUI_PORT => 1,
+    IPFIRE_API_BACKUP_DIRECTORY => "$tmp/backup",
+    IPFIRE_API_BACKUP_ISO_DIRECTORY => "$tmp/iso",
     IPFIRE_API_FIREINFO_FILE => "$tmp/fireinfo.json",
     IPFIRE_API_ETHTOOL_FILE => "$tmp/ethtool",
     IPFIRE_API_SMARTCTL_FILE => "$tmp/smartctl",
@@ -82,6 +89,41 @@ sub write_fixture {
     print {$file} "$value\n";
     close $file or die "Could not close $path: $!";
 }
+for my $dir (qw(ovpn backup backup/addons backup/addons/backup backup/addons/includes iso)) {
+    mkdir "$tmp/$dir" or die "Could not create $dir: $!";
+}
+symlink $cert, "$tmp/ovpn/servercert.pem" or die "Could not link server certificate: $!";
+write_fixture("$tmp/ovpn/index.txt", join("\n",
+    "V\t491231120000Z\t\t0003\tunknown\t/CN=server",
+    "V\t491231120000Z\t\t04\tunknown\t/CN=client",
+    "R\t20491231120000Z\t261129010000Z\t05\tunknown\t/CN=revoked",
+    "V\t001231120000Z\t\t06\tunknown\t/CN=expired",
+));
+write_fixture("$tmp/backup/system.ipf", 'backup fixture');
+write_fixture("$tmp/backup/addons/backup/example.ipf", 'addon fixture');
+write_fixture("$tmp/backup/addons/includes/example", 'addon include fixture');
+write_fixture("$tmp/iso/ipfire-2026-11-30-10:35.iso", 'ISO fixture');
+symlink "$tmp/backup/system.ipf", "$tmp/backup/link.ipf" or die "Could not link backup: $!";
+write_fixture("$tmp/vlans", "GREEN_VLAN_ID='25'\nGREEN_PARENT_DEV=02:00:00:00:00:01\nGREEN_MAC_ADDRESS=02:00:00:00:00:02\nBLUE_VLAN_ID=4095");
+write_fixture("$tmp/ip", <<'IP');
+#!/bin/sh
+case "$*" in
+    '-4 -j neigh show')
+        echo '[{"dst":"192.0.2.9","dev":"green0","lladdr":"12:34:56:78:9A:BC","state":["STALE"]}]' ;;
+    '-4 -j route show table main')
+        echo '[{"dst":"default","gateway":"192.0.2.1","dev":"red0","protocol":"static","metric":10}]' ;;
+    '-4 -j route show table 220')
+        echo 'Error: ipv4: FIB table does not exist.' >&2; exit 2 ;;
+    *) exit 1 ;;
+esac
+IP
+write_fixture("$tmp/apcaccess", <<'APC');
+#!/bin/sh
+[ "$*" = 'status' ] || exit 1
+printf '%s\n' 'UPSNAME  : lab' 'MODEL    : test UPS' 'STATUS   : ONLINE' \
+    'BCHARGE  : 100.0 Percent' 'TIMELEFT : 14.5 Minutes' 'LOADPCT  : 23.0 Percent'
+APC
+chmod 0700, "$tmp/ip", "$tmp/apcaccess" or die "Could not enable diagnostics fixtures: $!";
 mkdir "$tmp/proc" or die "Could not create temporary process directory: $!";
 for my $dir (qw(proc/41 proc/42 proc/43 run dns installed pakfire pakfire/core pakfire/lists)) {
     mkdir "$tmp/$dir" or die "Could not create temporary directory $dir: $!";
@@ -99,6 +141,7 @@ write_fixture("$tmp/hosts", "# static hosts\non,192.0.2.3,local,example.test,on\
 write_fixture("$tmp/installed/meta-core-upgrade-205", 'Release: 205');
 write_fixture("$tmp/installed/meta-example", "ProgVersion: 2.1\nRelease: 7\nServices: front back missing bad;name");
 write_fixture("$tmp/installed/meta-cli", "ProgVersion: 1.3\nRelease: 3");
+write_fixture("$tmp/installed/meta-apcupsd", "ProgVersion: 3.14.14\nRelease: 1");
 write_fixture("$tmp/system-release", 'IPFire 2.29 (x86_64) - core205');
 write_fixture("$tmp/pakfire.settings", "TREE='testing'");
 write_fixture("$tmp/pakfire/core/mine", '205');
@@ -619,12 +662,12 @@ check($json->encode($all_ack) eq $json->encode({
     id => 'watch-all', result => { event => '*', subscribed => JSON::PP::true },
 }), 'wildcard subscription is acknowledged');
 my %wildcard_events;
-for (1 .. 12) {
+for (1 .. 17) {
     my $response = read_response($subscriber, 'wildcard event');
     $wildcard_events{$response->{event} // ''} = $response->{data};
-    last if keys(%wildcard_events) >= 11;
+    last if keys(%wildcard_events) >= 16;
 }
-check(join(',', sort keys %wildcard_events) eq 'addons.status,dhcp.leases,network.dns,network.hosts,network.interfaces,network.traffic,red.status,red.traffic,services.status,system.info,updates.status',
+check(join(',', sort keys %wildcard_events) eq 'addons.status,backups.list,certificates.status,dhcp.leases,network.dns,network.hosts,network.interfaces,network.neighbors,network.routes,network.traffic,network.vlans,red.status,red.traffic,services.status,system.info,updates.status',
     'wildcard delivers every registered monitoring event under its own name');
 print {$subscriber} api_request('leave-all', 'events.unsubscribe', $all_topics)
     or die "Could not unsubscribe from all events";
@@ -636,6 +679,43 @@ check($json->encode($all_unsubscription) eq $json->encode({
     id => 'leave-all', result => { event => '*', subscribed => JSON::PP::false },
 }), 'wildcard unsubscribe is acknowledged');
 
+my $vlans = $wildcard_events{'network.vlans'}{vlans};
+check($json->encode($vlans) eq $json->encode([{
+    zone => 'green', vlan_id => 25, mac_address => '02:00:00:00:00:02',
+    parent_device => 'red0', parent_mac_address => '02:00:00:00:00:01',
+    zone_device => 'green0', zone_interface_present => JSON::PP::true,
+}]), 'VLANs join the zone settings and parent MAC against sysfs');
+my $neighbors = $wildcard_events{'network.neighbors'}{neighbors};
+check($json->encode($neighbors) eq $json->encode([{
+    address => '192.0.2.9', device => 'green0', mac_address => '12:34:56:78:9a:bc', state => 'stale',
+}]), 'neighbors report current kernel IPv4 entries');
+my $routes = $wildcard_events{'network.routes'};
+my $expected_routes = {
+    routes => [{ type => 'unicast', destination => 'default', via => '192.0.2.1', device => 'red0',
+        protocol => 'static', scope => undef, source => undef, metric => 10, table => 'main' }],
+    ipsec_routes => [],
+};
+check($json->encode($routes) eq $json->encode($expected_routes),
+    'routes report the main table and an absent IPsec table as empty');
+print "# Routes returned: ", $json->encode($routes), "\n"
+    if $json->encode($routes) ne $json->encode($expected_routes);
+my $certificates = $wildcard_events{'certificates.status'};
+my $vpn_clients = $certificates->{openvpn}{clients};
+check($certificates->{apache}{status} eq 'unavailable'
+    && ref($vpn_clients) eq 'ARRAY'
+    && join(',', map { "$_->{common_name}=$_->{status}" } @$vpn_clients)
+        eq 'client=valid,revoked=revoked,expired=expired'
+    && $vpn_clients->[0]{not_after} eq '2049-12-31T12:00:00Z',
+    'certificates exclude the OpenVPN server by serial and report states and expiry');
+my $backups = $wildcard_events{'backups.list'};
+check(@{$backups->{system}} == 1 && $backups->{system}[0]{filename} eq 'system.ipf'
+    && $backups->{system}[0]{size_bytes} == -s "$tmp/backup/system.ipf"
+    && $backups->{system}[0]{modified_at} == (stat "$tmp/backup/system.ipf")[9]
+    && $backups->{addons}[0]{addon} eq 'example'
+    && $backups->{addons_available}[0] eq 'example'
+    && $backups->{isos}[0]{filename} eq 'ipfire-2026-11-30-10:35.iso',
+    'backup inventory reports archive metadata and skips symlinks');
+
 my $services = $wildcard_events{'services.status'}{services};
 check($services->{dhcp} && !$services->{ssh} && $services->{ovpn_roadwarrior} && !$services->{ips},
     'system services use process state and matching PID files');
@@ -643,9 +723,12 @@ my $expected_addons = { addons => {
     example => { version => '2.1', release => 7, running => JSON::PP::true,
         services => { front => JSON::PP::true, back => JSON::PP::false, missing => undef } },
     cli => { version => '1.3', release => 3, running => undef, services => {} },
+    apcupsd => { version => '3.14.14', release => 1, running => undef, services => {},
+        ups => { status => 'ONLINE', ups_name => 'lab', model => 'test UPS',
+            battery_charge_percent => 100, runtime_minutes => 14.5, load_percent => 23 } },
 } };
 check($json->encode($wildcard_events{'addons.status'}) eq $json->encode($expected_addons),
-    'add-on events report installed packages, versions and individual service states');
+    'add-on events report packages, versions, service states and UPS readings on apcupsd');
 my $updates = $wildcard_events{'updates.status'};
 my $core = { version => '2.29', installed_release => 205, available_release => 206 };
 check($updates->{pakfire_version} =~ /\A2\.29\.1-/ && $json->encode($updates->{core}) eq $json->encode($core)

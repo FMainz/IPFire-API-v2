@@ -85,6 +85,9 @@ sub _addon_sample {
             running => $running ? JSON::PP::true : $unknown ? undef : JSON::PP::false,
         };
     }
+    if (exists $installed_addons{apcupsd}) {
+        $installed_addons{apcupsd}{ups} = _apcupsd();
+    }
     return \%installed_addons;
 }
 
@@ -100,6 +103,34 @@ sub _addon_service {
     return JSON::PP::false if $status =~ /\bis not running\b/i;
     return JSON::PP::true if $status =~ /\bis running\b/i;
     return undef;
+}
+
+sub _apcupsd {
+    my $unavailable = { status => 'unavailable', map { $_ => undef }
+        qw(battery_charge_percent runtime_minutes load_percent model ups_name) };
+    my $override = $ENV{IPFIRE_API_APCACCESS_FILE};
+    my ($command) = grep { -x $_ } (defined($override) ? ($override)
+        : qw(/usr/sbin/apcaccess /sbin/apcaccess /usr/bin/apcaccess));
+    return $unavailable unless defined($command) && -x '/usr/bin/timeout';
+    return $unavailable unless open my $reader, '-|', '/usr/bin/timeout', '-k', '0.5', '1',
+        $command, 'status';
+    my $size = read($reader, my $output, 8193);
+    return $unavailable unless close($reader) && $size && $size <= 8192;
+    my %values;
+    for my $line (split /\n/, $output) {
+        my ($key, $value) = $line =~ /\A([A-Z]+)[ \t]*:[ \t]*(\S.*?)\s*\z/;
+        $values{$key} = $value if defined $key;
+    }
+    return $unavailable unless defined $values{STATUS};
+    my %result = (%$unavailable, status => $values{STATUS}, model => $values{MODEL}, ups_name => $values{UPSNAME});
+    my %metrics = (BCHARGE => ['battery_charge_percent', 'Percent'],
+        TIMELEFT => ['runtime_minutes', 'Minutes'], LOADPCT => ['load_percent', 'Percent']);
+    for my $field (keys %metrics) {
+        my ($key, $unit) = @{$metrics{$field}};
+        my ($number) = ($values{$field} // '') =~ /\A([0-9]+(?:\.[0-9]+)?)\s+\Q$unit\E\z/i;
+        $result{$key} = 0 + $number if defined $number;
+    }
+    return \%result;
 }
 
 sub poll_addons {

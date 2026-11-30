@@ -12,6 +12,7 @@ use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC);
 use IPFire::API::Auth;
 use IPFire::API::Client;
 use IPFire::API::Config qw(get_config);
+use IPFire::API::Diagnostics qw(poll_diagnostics stop_diagnostics);
 use IPFire::API::NetworkPolicy;
 use IPFire::API::NetworkSettings qw(client_network_presets listeners_for_zones load_network_settings);
 use IPFire::API::Red qw(poll_red_hostname stop_red_hostname);
@@ -118,6 +119,7 @@ sub start {
         my $smart_deadline = poll_smart($now);
         my $red_deadline = poll_red_hostname($now);
         my $addon_deadline = poll_addons($now);
+        my $diagnostics_deadline = poll_diagnostics($now);
         if (defined($next_reload) && $now >= $next_reload) {
             my $replacement;
             my $new_key;
@@ -153,6 +155,7 @@ sub start {
         $deadline = $smart_deadline if !defined($deadline) || $smart_deadline < $deadline;
         $deadline = $red_deadline if defined($red_deadline) && $red_deadline < $deadline;
         $deadline = $addon_deadline if $addon_deadline < $deadline;
+        $deadline = $diagnostics_deadline if $diagnostics_deadline < $deadline;
         for my $fd (keys %clients) {
             my $client = $clients{$fd};
             my $client_deadline = $client->deadline();
@@ -227,6 +230,7 @@ sub start {
 
     stop_red_hostname();
     stop_addons();
+    stop_diagnostics();
     stop_smart();
     $_->{socket}->close() for @$listeners;
     $_->close() for values %clients;

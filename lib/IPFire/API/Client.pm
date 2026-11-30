@@ -20,7 +20,10 @@ use constant READ_SIZE => 8192;
 use constant EVENT_INTERVAL => 5;
 use constant SLOW_EVENT_INTERVAL => 60;
 my %slow_events = map { $_ => 1 } qw(system.info network.interfaces dhcp.leases);
-my %change_events = map { $_ => 1 } qw(red.status services.status addons.status updates.status network.dns network.hosts);
+my %change_events = map { $_ => 1 } qw(
+    red.status services.status addons.status updates.status network.dns network.hosts
+    network.vlans network.neighbors network.routes certificates.status backups.list
+);
 my $event_json = JSON::PP->new->canonical;
 
 sub new {
