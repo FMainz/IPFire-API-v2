@@ -8,6 +8,8 @@ IPFire API v2 stellt IPFire-Daten für Monitoring, Home Assistant und eigene Cli
 
 ## Installation auf IPFire
 
+**Hinweis zur Beta.** Der Installer stellt bei einem Fehler die vorherige Installation nicht automatisch wieder her. Eine fehlgeschlagene Aktualisierung kann einen teilweise aktualisierten Dateistand hinterlassen. Sichere eine bestehende API-v2-Installation vor dem Update und brich bei einem Installationsfehler vor dem Dienststart ab.
+
 ### 1. Installation vorbereiten
 
 Das [IPFire-Installationsarchiv](https://raw.githubusercontent.com/FMainz/IPFire-API-v2/main/downloads/ipfire-api-v2-v0.1.0-beta.1.tar.gz) herunterladen und nach `/tmp` auf IPFire kopieren. Als `root` das Archiv entpacken und in den entpackten Ordner wechseln. Den Archivnamen bei Bedarf an den Download anpassen.
