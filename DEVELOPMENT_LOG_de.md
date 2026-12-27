@@ -322,7 +322,9 @@ Fehler enthalten `code` und `message`. Hat die Anfrage keine gültige ID, lautet
 | --- | --- |
 | `hostname`, `ipfire_release`, `uptime_seconds`, `kernel_version` | Hostname, IPFire-Version, ganze Sekunden seit dem Start und laufender Kernel |
 | `architecture`, `cpu_model`, `cpu_count`, `model`, `vendor`, `virtual` | Hardwaredaten aus Fireinfo. Für die Architektur dient der Kernel als Ersatzquelle. |
-| `cpu.total`, `cpu.idle` | Kumulative CPU-Zähler aus `/proc/stat`. Der Leerlaufzähler enthält die I/O-Wartezeit. |
+| `cpu.total`, `cpu.idle` | Kumulative CPU-Zähler aus `/proc/stat`. Der Leerlaufzähler enthält die I/O-Wartezeit; beide bisherigen Definitionen bleiben unverändert. |
+| `cpu.user`, `cpu.nice`, `cpu.system`, `cpu.idle_raw`, `cpu.iowait`, `cpu.irq`, `cpu.softirq`, `cpu.steal`, `cpu.guest`, `cpu.guest_nice` | Einzelne kumulative CPU-Zeitzähler aus `/proc/stat`. Gastzeit ist bereits in User/Nice enthalten und darf nicht erneut addiert werden. `idle_raw` enthält keine I/O-Wartezeit. Prozentwerte aus Differenzen zwischen Messungen berechnen. |
+| `cpu_frequency_mhz` | Aktuelle Frequenz in MHz pro logischer CPU-ID. Bevorzugt Hardwarewert `cpuinfo_cur_freq`, sonst `scaling_cur_freq` (aktueller cpufreq-Policy-Wert), alternativ `/proc/cpuinfo`. Fehlende oder offline befindliche CPU-Messwerte sind `null`; ohne erkennbare CPU ist das gesamte Objekt `null`. |
 | `load_average.1m`, `load_average.5m`, `load_average.15m` | Numerischer Linux Load Average aus `/proc/loadavg`, keine Prozentwerte oder kumulativen CPU-Zähler |
 | `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached`, `memory.shared` | Byte-Werte aus `/proc/meminfo`; `shared` entspricht `Shmem` |
 | `memory.swap_total`, `memory.swap_free`, `memory.swap_used` | Swap in Bytes aus `/proc/meminfo`; belegt = Gesamt minus frei (Null bei deaktiviertem Swap; `null` bei fehlenden oder widersprüchlichen Ausgangswerten) |
@@ -636,7 +638,7 @@ Der Rundgang auf IPFire Core Update 206 hat diese möglichen Erweiterungen ergeb
 | Bereich der WebUI | Kandidat für API v2 |
 | --- | --- |
 | Startseite | Das WAN-Gateway in `red.status` und die IPv4-Adressen mit Präfixlänge der lokalen Zonen ausgeben. Das Gateway mit der PPPoE-Standardroute abgleichen. Zonenstatus und transparenten Proxy-Modus bei der Proxy-Seite weiter prüfen. |
-| CPU und Last | Load Average für 1, 5 und 15 Minuten implementiert und auf Core Update 207 geprüft (Live-WebSocket-Ereignis; Werte mit dem Telemetriediagramm bei abweichender Messzeit plausibel). Einzelne CPU-Zeitzähler ergänzen, die Bedeutung von `total` und `idle` beibehalten. Taktfrequenz je logischer CPU prüfen, soweit verfügbar. |
+| CPU und Last | Load Average für 1, 5 und 15 Minuten implementiert und auf Core Update 207 geprüft (Live-WebSocket-Ereignis; Werte mit dem Telemetriediagramm bei abweichender Messzeit plausibel). Einzelne CPU-Zeitzähler und Taktfrequenz je logischer CPU in MHz implementiert und auf Core Update 207 geprüft: alle vier logischen CPU-Frequenzen vorhanden; die Einzelzähler ergeben exakt die bisherigen Werte `total` und `idle`. Alle 304 lokalen Tests bestanden. |
 | Arbeitsspeicher | Gemeinsam genutzter Speicher und Swap-Größe, freier und belegter Swap in Bytes implementiert und auf Core Update 207 im Live-WebSocket-Ereignis geprüft. Die Swap-Belegung stimmte mit 48 KiB exakt mit dem Telemetriediagramm überein; RAM-Größe, Cache und Puffer waren plausibel. Die Berechnung des benutzten RAM und seines Prozentwerts vor Übernahme mit der WebUI abgleichen. |
 | Dienste | RSS in Bytes für System- und Add-on-Dienste ergänzen. Mit der WebUI abgleichen, welche Prozesse zu einem Dienst zählen. Den Autostart von Add-ons getrennt vom Laufzustand ausgeben. |
 | Laufwerke und Dateisysteme | Zuerst Speicher- und Inode-Belegung je Mountpoint ergänzen. Danach Lese- und Schreibzähler weiterer Laufwerke und Partitionen sowie den Zustand `active`/`standby` prüfen, ohne Laufwerke dafür zu wecken. Offene SMART-Felder stehen in 7.2. |
@@ -768,6 +770,10 @@ Mit Tagesberichten und aggregierten Firewall- und IPS-Ereignissen beginnen, sofe
 - Die Informationen aus API v1 vollständig übernehmen und den Umfang um weitere Informationen einer IPFire-Standardinstallation ergänzen.
 - Standardeinstellungen von IPFire schrittweise zum Abrufen und Verwalten bereitstellen.
 - Die Protokolle einer IPFire-Standardinstallation für die Auswertung durch Clients zugänglich machen.
+
+### Optionaler letzter Schritt – Verteilung des Java-Testclients
+
+- [ ] Nach Abschluss der wesentlichen API-v2-Monitoring-Funktionen und der HA-IPFire-Anbindung eine optionale eigenständige Windows-Version des Java-Testclients mit gebündelter Laufzeitumgebung prüfen (zum Beispiel mit `jpackage`), damit keine separate Java-Installation erforderlich ist. Die plattformübergreifende JAR für Java 11 oder neuer bleibt der Standard. Start unter Windows, Paketgröße und Lizenzbedingungen der Laufzeitumgebung vor Veröffentlichung prüfen.
 
 ## Hinweise zur Entwicklung
 

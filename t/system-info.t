@@ -21,12 +21,16 @@ use strict;
 use warnings;
 
 use File::Temp qw(tempdir);
+use File::Path qw(make_path);
 use Test::More;
 use IPFire::API::System ();
 
 my $dir = tempdir(CLEANUP => 1);
 local $ENV{IPFIRE_API_LOADAVG_FILE} = "$dir/loadavg";
 local $ENV{IPFIRE_API_MEMINFO_FILE} = "$dir/meminfo";
+local $ENV{IPFIRE_API_CPU_STAT_FILE} = "$dir/stat";
+local $ENV{IPFIRE_API_CPUINFO_FILE} = "$dir/cpuinfo";
+local $ENV{IPFIRE_API_CPU_SYS_DIRECTORY} = "$dir/syscpu";
 sub write_fixture {
     my ($path, $value) = @_;
     open my $file, '>', $path or die "Cannot write $path: $!";
@@ -70,4 +74,45 @@ is_deeply(IPFire::API::System::_memory_info(), { %$unknown_memory, swap_total =>
 write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "SwapTotal: 1024 kB\nSwapFree: 2048 kB\n");
 is_deeply(IPFire::API::System::_memory_info(), { %$unknown_memory, swap_total => 1024 * 1024, swap_free => 2048 * 1024 },
     'inconsistent swap counters do not produce negative used bytes');
+my $unknown_cpu = { map { $_ => undef } qw(total idle user nice system idle_raw iowait irq softirq steal guest guest_nice) };
+is_deeply(IPFire::API::System::_cpu_counters(), $unknown_cpu, 'missing proc stat is unavailable');
+write_fixture($ENV{IPFIRE_API_CPU_STAT_FILE}, "cpu 100 20 30 400 50 6 7 8 9 10\ncpu0 1 2 3 4 5 6 7 8 9 10\n");
+is_deeply(IPFire::API::System::_cpu_counters(), {
+    total => 621, idle => 450, user => 100, nice => 20, system => 30, idle_raw => 400,
+    iowait => 50, irq => 6, softirq => 7, steal => 8, guest => 9, guest_nice => 10,
+}, 'raw counters preserve the legacy total and idle without double-counting guest time');
+write_fixture($ENV{IPFIRE_API_CPU_STAT_FILE}, "cpu 100 20 30 400 50 6 7 8\n");
+is_deeply(IPFire::API::System::_cpu_counters(), {
+    total => 621, idle => 450, user => 100, nice => 20, system => 30, idle_raw => 400,
+    iowait => 50, irq => 6, softirq => 7, steal => 8, guest => undef, guest_nice => undef,
+}, 'optional guest counters can be missing');
+write_fixture($ENV{IPFIRE_API_CPU_STAT_FILE}, "cpu 100 invalid 30 400 50 6 7 8\n");
+is_deeply(IPFire::API::System::_cpu_counters(), {
+    %$unknown_cpu, user => 100, system => 30, idle_raw => 400, iowait => 50, irq => 6, softirq => 7, steal => 8,
+}, 'invalid inputs leave legacy aggregate values unavailable');
+write_fixture($ENV{IPFIRE_API_CPU_STAT_FILE}, "cpu0 1 2 3 4 5 6 7 8 9 10\n");
+is_deeply(IPFire::API::System::_cpu_counters(), $unknown_cpu, 'per-CPU row is not mistaken for aggregate');
+is(IPFire::API::System::_cpu_frequency_mhz(), undef, 'missing frequency sources are unavailable');
+write_fixture($ENV{IPFIRE_API_CPUINFO_FILE}, "processor : 0\ncpu MHz : 999.5\n\nprocessor : 1\ncpu MHz : 800.25\n\nprocessor : 2\ncpu MHz : 750.75\n\nprocessor : 3\ncpu MHz : 700\n\nprocessor : 4\n\n");
+my $sys = $ENV{IPFIRE_API_CPU_SYS_DIRECTORY};
+make_path(map { "$sys/cpu$_/cpufreq" } (0, 1, 2, 3, 5));
+write_fixture("$sys/cpu0/cpufreq/scaling_cur_freq", "1200000\n");
+write_fixture("$sys/cpu1/cpufreq/cpuinfo_cur_freq", "1600125\n");
+write_fixture("$sys/cpu1/cpufreq/scaling_cur_freq", "1400000\n");
+write_fixture("$sys/cpu2/cpufreq/scaling_cur_freq", "not-a-frequency\n");
+write_fixture("$sys/cpu3/online", "0\n");
+write_fixture("$sys/cpu3/cpufreq/scaling_cur_freq", "800000\n");
+write_fixture("$sys/cpu5/cpufreq/scaling_cur_freq", "0\n");
+is_deeply(IPFire::API::System::_cpu_frequency_mhz(), { 0 => 1200, 1 => 1600.125, 2 => 750.75, 3 => undef, 4 => undef, 5 => undef },
+    'frequency prefers sysfs in MHz, falls back to cpuinfo and distinguishes unavailable CPUs');
+{
+    local $ENV{IPFIRE_API_CPU_SYS_DIRECTORY} = "$dir/no-sysfs";
+    is_deeply(IPFire::API::System::_cpu_frequency_mhz(), { 0 => 999.5, 1 => 800.25, 2 => 750.75, 3 => 700, 4 => undef },
+        'cpuinfo works when cpufreq sysfs is absent');
+}
+{
+    local $ENV{IPFIRE_API_CPUINFO_FILE} = "$dir/no-cpuinfo";
+    is_deeply(IPFire::API::System::_cpu_frequency_mhz(), { 0 => 1200, 1 => 1600.125, 2 => undef, 3 => undef, 5 => undef },
+        'sysfs works without cpuinfo');
+}
 done_testing();

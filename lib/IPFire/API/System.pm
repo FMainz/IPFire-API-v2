@@ -59,6 +59,7 @@ sub system_info {
         kernel_version => defined($kernel_name) ? $kernel_release : undef,
         %{_hardware_info($machine)},
         cpu            => _cpu_counters(),
+        cpu_frequency_mhz => _cpu_frequency_mhz(),
         load_average   => _load_average(),
         memory         => _memory_info(),
         disk           => { root => _root_usage(), sda => _sda_counters() },
@@ -124,15 +125,66 @@ sub _profile_text {
 }
 
 sub _cpu_counters {
-    my $unavailable = { total => undef, idle => undef };
-    my $line = _first_line('/proc/stat');
-    return $unavailable unless defined $line && $line =~ /\Acpu\s+(.+)\z/;
+    my @keys = qw(user nice system idle_raw iowait irq softirq steal guest guest_nice);
+    my %cpu = map { $_ => undef } (@keys, qw(total idle));
+    my $line = _first_line($ENV{IPFIRE_API_CPU_STAT_FILE} // '/proc/stat');
+    return \%cpu unless defined $line && $line =~ /\Acpu\s+(.+)\z/;
     my @fields = split /\s+/, $1;
-    return $unavailable if @fields < 8 || grep { !/\A[0-9]+\z/ } @fields[0 .. 7];
+    for my $i (0 .. $#keys) {
+        $cpu{$keys[$i]} = 0 + $fields[$i] if defined($fields[$i]) && $fields[$i] =~ /\A[0-9]+\z/;
+    }
+    # Preserve the legacy total and combined idle counters. Guest time is already
+    # included in user/nice and must not be added to the total a second time.
+    unless (grep { !defined($cpu{$_}) } @keys[0 .. 7]) {
+        $cpu{total} = 0;
+        $cpu{total} += $cpu{$_} for @keys[0 .. 7];
+        $cpu{idle} = $cpu{idle_raw} + $cpu{iowait};
+    }
+    return \%cpu;
+}
 
-    my $total = 0;
-    $total += $_ for @fields[0 .. 7];
-    return { total => $total, idle => $fields[3] + $fields[4] };
+sub _cpu_frequency_mhz {
+    my %frequency;
+    my $cpuinfo = $ENV{IPFIRE_API_CPUINFO_FILE} // '/proc/cpuinfo';
+    if (open my $file, '<', $cpuinfo) {
+        my $cpu;
+        while (my $line = <$file>) {
+            if ($line =~ /\Aprocessor\s*:\s*([0-9]+)\s*\z/) {
+                $cpu = 0 + $1;
+                $frequency{$cpu} = undef;
+            } elsif ($line =~ /\A\s*\z/) {
+                $cpu = undef;
+            } elsif (defined($cpu) && $line =~ /\Acpu MHz\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*\z/ && $1 > 0) {
+                $frequency{$cpu} = 0 + $1;
+            }
+        }
+    }
+
+    my $directory = $ENV{IPFIRE_API_CPU_SYS_DIRECTORY} // '/sys/devices/system/cpu';
+    if (opendir my $dir, $directory) {
+        for my $entry (readdir $dir) {
+            next unless $entry =~ /\Acpu([0-9]+)\z/;
+            my $cpu = 0 + $1;
+            my $path = "$directory/$entry";
+            next unless -d $path;
+            $frequency{$cpu} = undef unless exists $frequency{$cpu};
+            my $online = _first_line("$path/online");
+            if (defined($online) && $online eq '0') {
+                $frequency{$cpu} = undef;
+                next;
+            }
+            # Prefer the hardware-reported frequency, then the current cpufreq
+            # policy value. Both sysfs readings use kHz; cpuinfo is already MHz.
+            for my $name (qw(cpuinfo_cur_freq scaling_cur_freq)) {
+                my $khz = _first_line("$path/cpufreq/$name");
+                next unless defined($khz) && $khz =~ /\A[0-9]+\z/ && $khz > 0;
+                $frequency{$cpu} = $khz / 1000;
+                last;
+            }
+        }
+        closedir $dir;
+    }
+    return keys(%frequency) ? \%frequency : undef;
 }
 
 sub _load_average {

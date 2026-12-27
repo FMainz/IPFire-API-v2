@@ -95,6 +95,9 @@ local %ENV = (%ENV,
     IPFIRE_API_SMARTCTL_FILE => "$tmp/smartctl",
     IPFIRE_API_SENSORS_FILE => "$tmp/sensors",
     IPFIRE_API_LOADAVG_FILE => "$tmp/loadavg",
+    IPFIRE_API_CPU_STAT_FILE => "$tmp/cpu-stat",
+    IPFIRE_API_CPUINFO_FILE => "$tmp/cpuinfo",
+    IPFIRE_API_CPU_SYS_DIRECTORY => "$tmp/cpu-sys",
     IPFIRE_API_MEMINFO_FILE => "$tmp/meminfo",
     IPFIRE_API_DHCP_LEASES_FILE => "$tmp/dhcpd.leases",
 );
@@ -165,6 +168,8 @@ write_fixture("$tmp/installed/meta-cli", "ProgVersion: 1.3\nRelease: 3");
 write_fixture("$tmp/installed/meta-apcupsd", "ProgVersion: 3.14.14\nRelease: 1");
 write_fixture("$tmp/system-release", 'IPFire 2.29 (x86_64) - core205');
 write_fixture($ENV{IPFIRE_API_LOADAVG_FILE}, '0.25 1.50 2.75 1/100 1234');
+write_fixture($ENV{IPFIRE_API_CPU_STAT_FILE}, 'cpu 100 20 30 400 50 6 7 8 9 10');
+write_fixture($ENV{IPFIRE_API_CPUINFO_FILE}, "processor : 0\ncpu MHz : 1200.5\n\nprocessor : 1\ncpu MHz : 800.0\n");
 write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, <<'MEMINFO');
 MemTotal:       8192 kB
 MemAvailable:   4096 kB
@@ -540,6 +545,14 @@ check(($system->{cpu}{idle} // -1) >= 0 && $system->{cpu}{total} >= $system->{cp
     && ($system->{disk}{root}{total} // 0) > 0 && defined($system->{disk}{root}{use_percent})
     && exists($system->{disk}{sda}),
     'system.info reports cumulative CPU counters and byte counts for memory and the root filesystem');
+my $expected_cpu = { total => 621, idle => 450, user => 100, nice => 20, system => 30,
+    idle_raw => 400, iowait => 50, irq => 6, softirq => 7, steal => 8, guest => 9, guest_nice => 10 };
+check($json->encode($system->{cpu}) eq $json->encode($expected_cpu)
+    && $json->encode($event->{data}{cpu}) eq $json->encode($expected_cpu),
+    'system.info reports all raw CPU counters while preserving legacy aggregate values');
+check($json->encode($system->{cpu_frequency_mhz}) eq $json->encode({ '0' => 1200.5, '1' => 800 })
+    && $json->encode($event->{data}{cpu_frequency_mhz}) eq $json->encode($system->{cpu_frequency_mhz}),
+    'system.info reports frequencies per logical CPU in requests and events');
 check($json->encode($system->{load_average}) eq $json->encode({ '1m' => 0.25, '5m' => 1.5, '15m' => 2.75 })
     && $json->encode($event->{data}{load_average}) eq $json->encode($system->{load_average}),
     'system.info reports numeric load averages in requests and events');

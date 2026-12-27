@@ -401,7 +401,9 @@ Use `{"id":"info-1","method":"system.info"}` for system information. This method
 | --- | --- |
 | `hostname`, `ipfire_release`, `uptime_seconds`, `kernel_version` | Host name, IPFire release, whole seconds since boot and running kernel |
 | `architecture`, `cpu_model`, `cpu_count`, `model`, `vendor`, `virtual` | Hardware information from Fireinfo, with the kernel architecture as a fallback |
-| `cpu.total`, `cpu.idle` | Cumulative CPU ticks from `/proc/stat`. Idle includes I/O wait. |
+| `cpu.total`, `cpu.idle` | Cumulative CPU ticks from `/proc/stat`. Idle includes I/O wait; both aggregate definitions are unchanged. |
+| `cpu.user`, `cpu.nice`, `cpu.system`, `cpu.idle_raw`, `cpu.iowait`, `cpu.irq`, `cpu.softirq`, `cpu.steal`, `cpu.guest`, `cpu.guest_nice` | Individual cumulative CPU ticks from `/proc/stat`. Guest time is already included in user/nice; do not sum it again. `idle_raw` excludes I/O wait. Calculate percentages from differences between samples. |
+| `cpu_frequency_mhz` | Current frequency in MHz by logical CPU ID. Prefer hardware-reported `cpuinfo_cur_freq`, otherwise `scaling_cur_freq` (the current cpufreq policy value), with `/proc/cpuinfo` as a fallback. Unavailable or offline CPU readings are `null`; the object is `null` if no CPU can be identified. |
 | `load_average.1m`, `load_average.5m`, `load_average.15m` | Numeric Linux load averages from `/proc/loadavg`, not percentages or cumulative CPU counters |
 | `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached`, `memory.shared` | Bytes from `/proc/meminfo`; `shared` is `Shmem` |
 | `memory.swap_total`, `memory.swap_free`, `memory.swap_used` | Swap bytes from `/proc/meminfo`; used is total minus free (zero if swap is disabled; `null` if inputs are unavailable or inconsistent) |
@@ -839,7 +841,7 @@ The review of IPFire Core Update 206 identified these additions. Agree on the da
 | WebGUI area | Candidate for API v2 |
 | --- | --- |
 | Home page | Expose the WAN gateway in `red.status` and IPv4 addresses with prefix lengths for the local zones. Compare the gateway with the PPPoE default route. Review zone-level status and transparent proxy mode when examining the proxy page. |
-| CPU and load | 1-, 5- and 15-minute load averages implemented and verified on Core Update 207 (live WebSocket event; values consistent with the telemetry chart at a different sampling time). Add individual CPU time counters while preserving `total` and `idle`; consider frequency per logical CPU. |
+| CPU and load | 1-, 5- and 15-minute load averages implemented and verified on Core Update 207 (live WebSocket event; values consistent with the telemetry chart at a different sampling time). Individual CPU time counters and frequency per logical CPU in MHz implemented and verified on Core Update 207: all four logical CPU frequencies returned; individual counters reproduce the legacy `total` and `idle`. The local test suite passed all 304 tests. |
 | Memory | Shared memory and swap totals, free space and usage in bytes implemented and verified in a live WebSocket event on Core Update 207; swap usage matched the telemetry chart at 48 KiB. Total RAM, cache and buffers were consistent. Compare how the WebGUI calculates used RAM and its percentage before adding corresponding fields. |
 | Services | Add resident memory (RSS) in bytes for system and add-on services, with process attribution checked against the WebGUI. Report add-on autostart separately from running status. |
 | Disks and filesystems | Add space and inode usage by mount point first. Then extend read and write counters to additional disks and partitions and assess active/standby status without waking disks. See 7.2 for missing SMART fields. |
@@ -971,6 +973,10 @@ Start with the daily summaries and aggregate firewall and IPS events if the avai
 - Complete the migration of API v1 information and extend coverage to other information available in a standard IPFire installation.
 - Add read and management access to standard IPFire settings incrementally.
 - Make the logs of a standard IPFire installation accessible for analysis by clients.
+
+### Optional final step — Java test client distribution
+
+- [ ] After the main API v2 monitoring and HA-IPFire integration are complete, evaluate an optional standalone Windows package for the Java test client, with a bundled runtime (for example via `jpackage`) so a separate Java installation is not required. Keep the platform-independent JAR targeting Java 11 or later as the primary distribution. Verify Windows startup, package size and runtime redistribution terms before release.
 
 ## Development Notes
 
