@@ -85,6 +85,7 @@ local %ENV = (%ENV,
     IPFIRE_API_NET_DIRECTORY => "$tmp/net",
     IPFIRE_API_VLANS_FILE => "$tmp/vlans",
     IPFIRE_API_IP_FILE => "$tmp/ip",
+    IPFIRE_API_CONNTRACK_DIRECTORY => "$tmp/conntrack",
     IPFIRE_API_APCACCESS_FILE => "$tmp/apcaccess",
     IPFIRE_API_OPENVPN_CERT_DIR => "$tmp/ovpn",
     IPFIRE_API_WEBGUI_PORT => 1,
@@ -113,9 +114,11 @@ sub write_fixture {
     print {$file} "$value\n";
     close $file or die "Could not close $path: $!";
 }
-for my $dir (qw(ovpn backup backup/addons backup/addons/backup backup/addons/includes iso)) {
+for my $dir (qw(conntrack ovpn backup backup/addons backup/addons/backup backup/addons/includes iso)) {
     mkdir "$tmp/$dir" or die "Could not create $dir: $!";
 }
+write_fixture("$tmp/conntrack/nf_conntrack_count", "1234");
+write_fixture("$tmp/conntrack/nf_conntrack_max", "262144");
 symlink $cert, "$tmp/ovpn/servercert.pem" or die "Could not link server certificate: $!";
 write_fixture("$tmp/ovpn/index.txt", join("\n",
     "V\t491231120000Z\t\t0003\tunknown\t/CN=server",
@@ -769,12 +772,12 @@ check($json->encode($all_ack) eq $json->encode({
     id => 'watch-all', result => { event => '*', subscribed => JSON::PP::true },
 }), 'wildcard subscription is acknowledged');
 my %wildcard_events;
-for (1 .. 17) {
+for (1 .. 18) {
     my $response = read_response($subscriber, 'wildcard event');
     $wildcard_events{$response->{event} // ''} = $response->{data};
-    last if keys(%wildcard_events) >= 16;
+    last if keys(%wildcard_events) >= 17;
 }
-check(join(',', sort keys %wildcard_events) eq 'addons.status,backups.list,certificates.status,dhcp.leases,network.dns,network.hosts,network.interfaces,network.neighbors,network.routes,network.traffic,network.vlans,red.status,red.traffic,services.status,system.info,updates.status',
+check(join(',', sort keys %wildcard_events) eq 'addons.status,backups.list,certificates.status,dhcp.leases,network.conntrack,network.dns,network.hosts,network.interfaces,network.neighbors,network.routes,network.traffic,network.vlans,red.status,red.traffic,services.status,system.info,updates.status',
     'wildcard delivers every registered monitoring event under its own name');
 print {$subscriber} api_request('leave-all', 'events.unsubscribe', $all_topics)
     or die "Could not unsubscribe from all events";
@@ -796,6 +799,9 @@ my $neighbors = $wildcard_events{'network.neighbors'}{neighbors};
 check($json->encode($neighbors) eq $json->encode([{
     address => '192.0.2.9', device => 'green0', mac_address => '12:34:56:78:9a:bc', state => 'stale',
 }]), 'neighbors report current kernel IPv4 entries');
+check($json->encode($wildcard_events{'network.conntrack'}) eq $json->encode({
+    count => 1234, limit => 262144,
+}), 'conntrack event reports current entry count and configured limit');
 my $routes = $wildcard_events{'network.routes'};
 my $expected_routes = {
     routes => [{ type => 'unicast', destination => 'default', via => '192.0.2.1', device => 'red0',
@@ -870,7 +876,7 @@ check($json->encode($wildcard_events{'network.hosts'}) eq $json->encode({ hosts 
     { ip_address => '192.0.2.10', hostname => 'disabled', fqdn => 'disabled',
         enabled => JSON::PP::false, ptr_enabled => JSON::PP::false },
 ] }), 'static hosts include disabled entries and report their PTR setting');
-for my $method (qw(services.status addons.status updates.status network.dns network.hosts)) {
+for my $method (qw(services.status addons.status updates.status network.dns network.hosts network.conntrack)) {
     print {$first} api_request('status', $method) or die "Could not query $method";
     my $response = read_response($first, $method);
     check($json->encode($response) eq $json->encode({ id => 'status', result => $wildcard_events{$method} }),

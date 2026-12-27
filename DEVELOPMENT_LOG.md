@@ -537,6 +537,14 @@ in the background. Until a sample is available, values can be `null` or
 `unavailable`. The Java client groups the network methods under **Netzwerk**
 and the other two under **Zertifikate, Backups**.
 
+The read-only method `network.conntrack` (permission `monitoring.read`) and its
+matching event report `count` and `limit` from the kernel's
+`nf_conntrack_count` and `nf_conntrack_max` counters. Both are entry counts,
+not byte counts. Missing or invalid values are individually `null`; zero
+is valid. The event reports an initial sample and then about every five
+seconds, under the Java client's **Netzwerk** filter. No individual
+connections, addresses or ports are exposed.
+
 ### Subscribe to monitoring events
 
 An authenticated monitoring client can subscribe on its WebSocket connection.
@@ -847,7 +855,7 @@ The review of IPFire Core Update 206 identified these additions. Agree on the da
 | Services | RSS in bytes for system and add-on services and add-on autostart implemented using the Core 207 WebGUI process sources (`VmRSS`, `addonctrl status` and `boot-status`). Existing boolean service structures remain compatible. Verified on Core 207 (2026-12-27): running services return positive RSS, stopped services return zero, and Transmission reports RSS and enabled autostart. |
 | Disks and filesystems | Add space and inode usage by mount point first. Then extend read and write counters to additional disks and partitions and assess active/standby status without waking disks. See 7.2 for missing SMART fields. |
 | MD RAID status | Evaluate optional read-only Linux software RAID monitoring. Report array name, RAID level, health and rebuild or resync progress where available. Distinguish an empty array inventory from an unavailable status source. |
-| Network diagnostics | Prioritize the current Conntrack entry count and limit. Check the existing gateway latency source and the firewall counter categories and units. Consider emitting route flags such as `linkdown`. |
+| Network diagnostics | Implemented the current Conntrack entry count and limit as `network.conntrack`; verified in the live WebSocket event on Core Update 207 (2026-12-27). All 344 local tests passed. Check the existing gateway latency source and the firewall counter categories and units. Consider emitting route flags such as `linkdown`. |
 | Connections | Consider aggregate Conntrack counts by protocol or state as a follow-up to count and limit. Evaluate whether clients need individual entries and define filters, result limits and permissions before exposing addresses and ports. |
 | Net-Traffic | Evaluate existing per-interface receive, transmit and total bytes, starting with daily and monthly totals. Check the vnStat data available on IPFire and its period boundaries. Consider five-minute and hourly totals, and rank the highest-traffic days only if clients need them. |
 | OpenVPN statistics | Evaluate active roadwarrior session count and configured site-to-site tunnel name and state. Keep zero active sessions distinguishable from unavailable data. Evaluate session duration and byte counts when populated views are available. |

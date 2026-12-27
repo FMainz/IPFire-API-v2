@@ -27,7 +27,7 @@ use JSON::PP;
 
 use IPFire::API::Backups qw(backups_list);
 use IPFire::API::DHCP qw(dhcp_leases);
-use IPFire::API::Diagnostics qw(network_neighbors network_routes certificates_status);
+use IPFire::API::Diagnostics qw(network_neighbors network_routes network_conntrack certificates_status);
 use IPFire::API::NetworkConfig qw(network_dns network_hosts);
 use IPFire::API::Pakfire qw(updates_status);
 use IPFire::API::Services qw(services_status addons_status);
@@ -48,6 +48,7 @@ my %events = (
     'network.vlans' => \&network_vlans,
     'network.neighbors' => \&network_neighbors,
     'network.routes' => \&network_routes,
+    'network.conntrack' => \&network_conntrack,
     'certificates.status' => \&certificates_status,
     'backups.list' => \&backups_list,
     'dhcp.leases' => \&dhcp_leases,
@@ -67,6 +68,7 @@ my %methods = (
     'network.vlans' => ['monitoring.read', \&network_vlans],
     'network.neighbors' => ['monitoring.read', \&network_neighbors],
     'network.routes' => ['monitoring.read', \&network_routes],
+    'network.conntrack' => ['monitoring.read', \&network_conntrack],
     'certificates.status' => ['monitoring.read', \&certificates_status],
     'backups.list' => ['monitoring.read', \&backups_list],
     'dhcp.leases' => ['monitoring.read', \&dhcp_leases],

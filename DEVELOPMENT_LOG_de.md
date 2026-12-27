@@ -395,6 +395,14 @@ Die folgenden Methoden erfordern die Rolle `monitoring` und nehmen keine Paramet
 
 Der Daemon erfasst Kerneltabellen und Zertifikate alle 30 Sekunden im Hintergrund. Bis zur ersten Messung können Werte `null` oder `unavailable` sein. Im Java-Client erscheinen die Netzwerkdaten unter **Netzwerk**, die übrigen beiden unter **Zertifikate, Backups**.
 
+Die lesende Methode `network.conntrack` (Berechtigung `monitoring.read`) und
+das gleichnamige Ereignis liefern `count` und `limit` aus den Kernel-Zählern
+`nf_conntrack_count` und `nf_conntrack_max`. Beide Werte sind Anzahlen von
+Einträgen, keine Byte-Angaben. Fehlende oder ungültige Werte sind einzeln
+`null`; 0 ist gültig. Das Ereignis liefert den ersten Datensatz und danach
+etwa alle fünf Sekunden eine Aktualisierung unter dem Java-Filter **Netzwerk**.
+Einzelne Verbindungen, Adressen oder Ports werden nicht ausgegeben.
+
 ### Monitoring-Ereignisse abonnieren
 
 Ein authentifizierter Monitoring-Client kann Ereignisse auf seiner WebSocket-Verbindung abonnieren.
@@ -643,7 +651,7 @@ Der Rundgang auf IPFire Core Update 206 hat diese möglichen Erweiterungen ergeb
 | Dienste | RSS in Bytes für System- und Add-on-Dienste sowie separater Add-on-Autostart implementiert anhand der Datenquellen der Core-207-WebUI (`VmRSS`, `addonctrl status` und `boot-status`). Bestehende Boolean-Strukturen bleiben kompatibel. Unter Core 207 am 27.12.2026 geprüft: laufende Dienste melden positiven RSS, gestoppte Dienste 0; Transmission meldet RSS und aktiven Autostart. |
 | Laufwerke und Dateisysteme | Zuerst Speicher- und Inode-Belegung je Mountpoint ergänzen. Danach Lese- und Schreibzähler weiterer Laufwerke und Partitionen sowie den Zustand `active`/`standby` prüfen, ohne Laufwerke dafür zu wecken. Offene SMART-Felder stehen in 7.2. |
 | MD-RAID-Status | Optionales lesendes Monitoring für Linux-Software-RAID prüfen. Je Verbund Name, RAID-Level, Zustand und gegebenenfalls den Fortschritt von Wiederaufbau oder Synchronisierung liefern. Eine leere Liste von einer nicht verfügbaren Statusquelle unterscheiden. |
-| Netzwerkdiagnose | Zuerst aktuelle Anzahl und Limit der Conntrack-Einträge erfassen. Die vorhandene Quelle der Gateway-Latenz und die Kategorien und Einheiten der Firewall-Zähler abgleichen. Routenflags wie `linkdown` prüfen. |
+| Netzwerkdiagnose | Aktuelle Anzahl und Limit der Conntrack-Einträge als `network.conntrack` implementiert und am 27.12.2026 per Live-WebSocket-Ereignis unter Core Update 207 geprüft. Alle 344 lokalen Tests bestanden. Die vorhandene Quelle der Gateway-Latenz und die Kategorien und Einheiten der Firewall-Zähler abgleichen. Routenflags wie `linkdown` prüfen. |
 | Verbindungen | Nach Anzahl und Limit auch aggregierte Conntrack-Zahlen nach Protokoll oder Zustand prüfen. Den Bedarf an einzelnen Einträgen klären und Filter, Ergebnisgrenzen und Berechtigungen festlegen, bevor Adressen und Ports ausgegeben werden. |
 | Net-Traffic | Vorhandene Empfangs-, Sende- und Gesamtbytes je Schnittstelle prüfen. Mit Tages- und Monatssummen beginnen und die auf IPFire verfügbaren vnStat-Daten sowie deren Zeitraumgrenzen abgleichen. Fünfminuten- und Stundensummen sowie die Tage mit dem höchsten Datenvolumen bei Bedarf bewerten. |
 | OpenVPN-Statistiken | Anzahl aktiver Roadwarrior-Sitzungen sowie Name und Zustand konfigurierter Standorttunnel prüfen. Null aktive Sitzungen von fehlenden Daten unterscheiden. Sitzungsdauer und Bytezähler anhand gefüllter Ansichten bewerten. |

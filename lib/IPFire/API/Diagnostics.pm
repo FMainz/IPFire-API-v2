@@ -31,7 +31,7 @@ use Socket qw(AF_INET inet_pton);
 
 use IPFire::API::Certificates qw(certificate_status);
 
-our @EXPORT_OK = qw(network_neighbors network_routes certificates_status poll_diagnostics stop_diagnostics);
+our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack certificates_status poll_diagnostics stop_diagnostics);
 
 my $snapshot = {};
 my $next_sample = 0;
@@ -39,6 +39,24 @@ my $job;
 
 sub network_neighbors { return { neighbors => $snapshot->{neighbors} }; }
 sub network_routes { return { routes => $snapshot->{routes}, ipsec_routes => $snapshot->{ipsec_routes} }; }
+# The kernel exposes these counters directly; reading them does not walk
+# the connection table or disclose addresses or ports.
+sub _conntrack_counter {
+    my ($path) = @_;
+    open my $file, '<', $path or return undef;
+    my $line = <$file>;
+    return undef unless defined($line) && $line =~ /\A([0-9]+)\s*\z/;
+    return 0 + $1;
+}
+
+sub network_conntrack {
+    my $directory = $ENV{IPFIRE_API_CONNTRACK_DIRECTORY} // '/proc/sys/net/netfilter';
+    return {
+        count => _conntrack_counter("$directory/nf_conntrack_count"),
+        limit => _conntrack_counter("$directory/nf_conntrack_max"),
+    };
+}
+
 sub certificates_status {
     return $snapshot->{certificates} // { apache => { status => 'unavailable' }, openvpn => { clients => undef } };
 }
