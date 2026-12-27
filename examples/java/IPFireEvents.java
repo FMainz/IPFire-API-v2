@@ -1,3 +1,24 @@
+/*
+#############################################################################
+# IPFire API v2 - An API for the IPFire firewall                            #
+# Copyright (C) 2026 FMainz                                                 #
+#                                                                           #
+# SPDX-License-Identifier: GPL-3.0-only                                     #
+#                                                                           #
+# This program is free software: you can redistribute it and/or modify      #
+# it under the terms of the GNU General Public License, version 3,          #
+# as published by the Free Software Foundation.                             #
+#                                                                           #
+# This program is distributed in the hope that it will be useful,           #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of            #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the              #
+# GNU General Public License for more details.                              #
+#                                                                           #
+# You should have received a copy of the GNU General Public License         #
+# along with this program. If not, see <https://www.gnu.org/licenses/>.     #
+#############################################################################
+*/
+
 import java.io.BufferedReader;
 import java.io.Console;
 import java.io.InputStreamReader;
@@ -133,9 +154,21 @@ public final class IPFireEvents {
         private final StringBuilder message = new StringBuilder();
         final CompletableFuture<Void> closed = new CompletableFuture<>();
         private final Consumer<String> output;
+        private final Runnable opened;
 
         EventListener(Consumer<String> output) {
+            this(output, () -> {});
+        }
+
+        EventListener(Consumer<String> output, Runnable opened) {
             this.output = output;
+            this.opened = opened;
+        }
+
+        @Override
+        public void onOpen(WebSocket socket) {
+            opened.run();
+            WebSocket.Listener.super.onOpen(socket);
         }
 
         @Override

@@ -1,3 +1,22 @@
+#############################################################################
+# IPFire API v2 - An API for the IPFire firewall                            #
+# Copyright (C) 2026 FMainz                                                 #
+#                                                                           #
+# SPDX-License-Identifier: GPL-3.0-only                                     #
+#                                                                           #
+# This program is free software: you can redistribute it and/or modify      #
+# it under the terms of the GNU General Public License, version 3,          #
+# as published by the Free Software Foundation.                             #
+#                                                                           #
+# This program is distributed in the hope that it will be useful,           #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of            #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the              #
+# GNU General Public License for more details.                              #
+#                                                                           #
+# You should have received a copy of the GNU General Public License         #
+# along with this program. If not, see <https://www.gnu.org/licenses/>.     #
+#############################################################################
+
 package IPFire::API::AdminService;
 
 use strict;
@@ -45,7 +64,7 @@ sub serve_peer {
         if (!$reply) {
             my $error = $@;
             my $known_error = $error =~ /\A(?:
-                Invalid\ client\ name | Invalid\ network\ settings |
+                Invalid\ client\ name | Invalid\ client\ permissions | Client\ not\ found | Invalid\ network\ settings |
                 The\ API\ daemon\ setting\ could\ not\ be\ changed\.\ Check\ the\ system\ log\. |
                 IPFIRE_API_[A-Z_]+[^\n]* | Set\ IPFIRE_API_ALLOWED_NETWORKS[^\n]* |
                 A\ selected\ network\ is\ unavailable\.\ Reload\ the\ page\ and\ try\ again\. |
@@ -66,11 +85,13 @@ sub _dispatch {
     die "Invalid admin action\n" if ref $action;
 
     if ($action eq 'list') {
+        my @records = $clients->client_records();
         return {
-            clients => [$clients->list_clients()],
+            clients => [map { $_->{name} } @records],
+            client_permissions => { map { $_->{name} => $_->{permissions} } @records },
             settings => load_network_settings($settings_path),
             network_presets => client_network_presets($self->{ethernet_settings_path}),
-            daemon => _daemon_state(),
+            daemon => scalar _daemon_state(),
         };
     }
     if (my $command = $daemon_actions{$action}) {
@@ -78,8 +99,21 @@ sub _dispatch {
             unless defined _run_init($command);
         return { saved => 1 };
     }
-    if ($action eq 'add') {
-        return { token => $clients->add_client($request->{name}) };
+    if ($action eq 'add' || $action eq 'set_permissions') {
+        my $selected = $request->{permissions};
+        die "Invalid client permissions\n" if ($action eq 'set_permissions' || exists $request->{permissions})
+            && ref($selected) ne 'ARRAY';
+        return { token => $clients->add_client($request->{name}, $selected // $request->{role}) }
+            if $action eq 'add';
+        $clients->set_permissions($request->{name}, $selected);
+        return { saved => 1 };
+    }
+    if ($action eq 'set_role') {
+        $clients->set_permissions($request->{name}, $request->{role});
+        return { saved => 1 };
+    }
+    if ($action eq 'rotate_token') {
+        return { token => $clients->rotate_token($request->{name}) };
     }
     if ($action eq 'revoke') {
         $clients->revoke_client($request->{name});

@@ -175,18 +175,23 @@ From the repository checkout, use the same local account that runs the daemon:
 
 ```sh
 perl bin/ipfire-api-clients.pl add home-assistant
+perl bin/ipfire-api-clients.pl add health-check status
 perl bin/ipfire-api-clients.pl list
+perl bin/ipfire-api-clients.pl set-permissions health-check status.read monitoring.read
+perl bin/ipfire-api-clients.pl rotate health-check
 perl bin/ipfire-api-clients.pl revoke home-assistant
 ```
 
-`add` creates a client with the `monitoring` role and prints its token once. Store the token in
-the client. The client tool stores a SHA-256 digest in the daemon's private client directory. When adding a
-client for testing, use a separate name such as `smoke-test`.
+The IPFire WebGUI offers one checkbox per permission. The local CLI can set the same permissions. New clients default to both read permissions. Existing `monitoring` records carry both permissions, and existing `status` records carry only `status.read`. Their tokens remain valid. The CLI still accepts those names as presets for `add` and `set-role`.
 
-Clients send `Authorization: Bearer <token>` with their WebSocket upgrade over TLS. Missing,
-invalid and revoked tokens receive HTTP 401. The monitoring role allows `system.ping` and
-`system.info`. Revocation applies to subsequent requests on existing connections and to all new
-connections. The daemon applies additions and revocations without a restart.
+| Permission | Scope |
+| --- | --- |
+| `status.read` | `system.ping`, `system.info` and the `system.info` event |
+| `monitoring.read` | All other currently available read methods and their events |
+
+Each permission can be set independently. A wildcard subscription expands to the events covered by the current permissions. Clearing every checkbox removes all API data access while retaining the token.
+
+Creation and replacement display a token once. The client tool stores a SHA-256 digest in the daemon's private client directory. Clients send `Authorization: Bearer <token>` with their WebSocket upgrade over TLS. Missing, invalid and revoked tokens receive HTTP 401. Changing permissions retains the current token. Replacement and deletion invalidate the old token for new connections and subsequent API requests and events on open connections. The daemon checks the current permissions on each request and before sending events.
 
 ### Connection and request limits
 
@@ -397,7 +402,9 @@ Use `{"id":"info-1","method":"system.info"}` for system information. This method
 | `hostname`, `ipfire_release`, `uptime_seconds`, `kernel_version` | Host name, IPFire release, whole seconds since boot and running kernel |
 | `architecture`, `cpu_model`, `cpu_count`, `model`, `vendor`, `virtual` | Hardware information from Fireinfo, with the kernel architecture as a fallback |
 | `cpu.total`, `cpu.idle` | Cumulative CPU ticks from `/proc/stat`. Idle includes I/O wait. |
-| `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached` | Bytes from `/proc/meminfo` |
+| `load_average.1m`, `load_average.5m`, `load_average.15m` | Numeric Linux load averages from `/proc/loadavg`, not percentages or cumulative CPU counters |
+| `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached`, `memory.shared` | Bytes from `/proc/meminfo`; `shared` is `Shmem` |
+| `memory.swap_total`, `memory.swap_free`, `memory.swap_used` | Swap bytes from `/proc/meminfo`; used is total minus free (zero if swap is disabled; `null` if inputs are unavailable or inconsistent) |
 | `disk.root` | `total`, `used` and `available` in bytes, plus `use_percent` |
 | `disk.sda` | Completed reads and writes, sectors read and written, I/O in progress and I/O time in milliseconds, from `/proc/diskstats` |
 | `smart` | Cached SMART health and supported readings for `/dev/sda`, with `sampled_at` in Unix seconds |
@@ -789,16 +796,23 @@ Run the full test suite on development systems with `prove -l t`.
 - [ ] Identify reusable IPFire system interfaces and functions.
 - [ ] Implement the required read-only v2 methods and events for system information, RED connection status, traffic, network, DHCP leases, services, add-ons and update status. Build on the existing `system.info` and `red.status` events.
 - [ ] Compare the v2 data with API v1 on IPFire and verify that it covers the agreed monitoring scope and the data HA-IPFire needs.
+- [ ] Resolve the remaining v1 monitoring differences: SMART `remaining_lifetime` and `uncorrectable_errors`, backup job status, and Pakfire job completion, exit code and error details. Evaluate IPv6 neighbors and whether clients need the original route text.
 
 #### 7.3 Extend user and client access management
 
-- [ ] Define which permissions users and API clients need for monitoring and management, starting from the existing read-only monitoring role.
-- [ ] Extend the management page to assign roles and manage client credentials, including token rotation and revocation.
-- [ ] Test that each role can perform its permitted operations and is denied the others. Verify that existing monitoring clients retain their read-only access.
+- [x] Store explicit client permissions for basic status and monitoring. Preserve access for existing `monitoring` and `status` records.
+- [x] Select client permissions with checkboxes in the WebGUI and manage them from the CLI. Keep token replacement and revocation available. Users sign in through the existing IPFire WebGUI.
+- [x] Test permission changes, legacy records, token replacement and access checks for requests and events locally.
+- [x] Run the full suite on titan, including TLS WebSocket concurrency. All 282 tests passed.
+- [x] Verify the checkbox UI on IPFire with the Java client. Tested each read permission individually, both together, and no permissions. With no permissions, the connection succeeded and `watch-all` returned `access_denied`.
+- [x] Verify token replacement on IPFire.
+- [x] Verify on IPFire that granting and revoking permissions takes effect on an open WebSocket connection.
+- [ ] Add permissions alongside the corresponding API methods for RED connection control, update installation, approved log reads and proxy configuration reads and changes.
 
 #### 7.4 Migrate approved API v1 management operations
 
 - [ ] Decide the v2 treatment of the four v1 operations: connect RED, disconnect RED, upgrade IPFire and reboot IPFire.
+- [ ] Evaluate PPP profile listing and switching, active DNS resolver checks, backup downloads and add-on service controls. Define permissions for any approved operations.
 - [ ] After the permission model is in place, implement the operations approved in the feature scope. Define validation, permission checks, and how clients get confirmation or failure status.
 - [ ] Verify the approved operations on IPFire before enabling them for clients.
 
@@ -813,7 +827,132 @@ Run the full test suite on development systems with `prove -l t`.
 - [x] Verify that creating a client in the IPFire WebGUI displays its token.
 - [x] Verify that deleting a client through the IPFire WebGUI removes it from the client list.
 - [x] Verify automatic application of network settings saved through the WebGUI on IPFire.
+- [x] Verify daemon log rotation on IPFire Core Update 206. The daemon kept its PID and an established Java WebSocket client continued to receive events.
+- [x] Add daemon log entries for client connections, disconnections and rejections. Cover authentication failures and omission of credentials in local tests.
+- [ ] Run the updated connection-log integration test on a host with loopback TCP and verify the new entries on IPFire. Route internal API handler errors through the daemon logger.
 - [ ] Document installation and configuration.
+
+#### 7.6 Monitoring candidates from the IPFire WebGUI
+
+The review of IPFire Core Update 206 identified these additions. Agree on the data sources and acceptance tests before implementation.
+
+| WebGUI area | Candidate for API v2 |
+| --- | --- |
+| Home page | Expose the WAN gateway in `red.status` and IPv4 addresses with prefix lengths for the local zones. Compare the gateway with the PPPoE default route. Review zone-level status and transparent proxy mode when examining the proxy page. |
+| CPU and load | 1-, 5- and 15-minute load averages implemented and verified on Core Update 207 (live WebSocket event; values consistent with the telemetry chart at a different sampling time). Add individual CPU time counters while preserving `total` and `idle`; consider frequency per logical CPU. |
+| Memory | Shared memory and swap totals, free space and usage in bytes implemented and verified in a live WebSocket event on Core Update 207; swap usage matched the telemetry chart at 48 KiB. Total RAM, cache and buffers were consistent. Compare how the WebGUI calculates used RAM and its percentage before adding corresponding fields. |
+| Services | Add resident memory (RSS) in bytes for system and add-on services, with process attribution checked against the WebGUI. Report add-on autostart separately from running status. |
+| Disks and filesystems | Add space and inode usage by mount point first. Then extend read and write counters to additional disks and partitions and assess active/standby status without waking disks. See 7.2 for missing SMART fields. |
+| MD RAID status | Evaluate optional read-only Linux software RAID monitoring. Report array name, RAID level, health and rebuild or resync progress where available. Distinguish an empty array inventory from an unavailable status source. |
+| Network diagnostics | Prioritize the current Conntrack entry count and limit. Check the existing gateway latency source and the firewall counter categories and units. Consider emitting route flags such as `linkdown`. |
+| Connections | Consider aggregate Conntrack counts by protocol or state as a follow-up to count and limit. Evaluate whether clients need individual entries and define filters, result limits and permissions before exposing addresses and ports. |
+| Net-Traffic | Evaluate existing per-interface receive, transmit and total bytes, starting with daily and monthly totals. Check the vnStat data available on IPFire and its period boundaries. Consider five-minute and hourly totals, and rank the highest-traffic days only if clients need them. |
+| OpenVPN statistics | Evaluate active roadwarrior session count and configured site-to-site tunnel name and state. Keep zero active sessions distinguishable from unavailable data. Evaluate session duration and byte counts when populated views are available. |
+| Hardware sensors | Compare the ACPI thermal zones shown in the WebGUI with `system.info.sensors` on IPFire. Add readings for zones missing from the current sensor output. |
+| Historical metrics | Core Update 207 replaces collectd with [telemetryd](https://www.ipfire.org/blog/ipfire-2-29-core-update-207-released-see-what-your-firewall-is-doing). Check the new data sources and compatibility with earlier Core Updates before implementing historical queries. Evaluate access to IPFire's stored time series and their summaries together for CPU, frequency, load, memory, disk I/O, internal and external traffic, network diagnostics and temperatures. Live traffic counters already cover WAN and local zones. |
+| WIO add-on | Evaluate optional read-only device monitoring. Include hostname or FQDN, IP address, zone, whether checks are enabled, check method, last check time and online/offline/unknown state. Read existing WIO results and distinguish stale or unavailable results. |
+| IPTraffic add-on | Evaluate optional read-only traffic totals per monitored client and direction for all time, month, week and today. Check the period boundaries and consider per-client time series as part of historical metrics. The ARP device list is already covered by `network.neighbors`. |
+
+The IPTraffic overview and its expandable ARP table were verified on Core Update 206 after adapting the add-on's subnet check and language handling. The API integration remains a candidate.
+
+#### 7.7 API candidates from the System menu
+
+The [IPFire System menu documentation](https://www.ipfire.org/docs/configuration/system) and the Core Update 208 screenshots of Mail Service and SSH Access inform this review.
+
+| WebGUI area | Candidate for API v2 |
+| --- | --- |
+| Home and dial-up | `red.status` already reports WAN connection state and the active PPP profile. The gateway and zone addresses are tracked in 7.6. Evaluate profile names and connection type, keeping provider credentials private. Profile switching is tracked in 7.4. |
+| Wireless client | On systems that use Wi-Fi for RED, evaluate read-only link status and signal strength when available. Keep WLAN credentials private. |
+| Mail service | Evaluate whether enabled/configured status is useful for notification diagnostics. Keep SMTP credentials and recipient addresses outside the monitoring response. |
+| SSH access | `services.status` reports whether the SSH daemon is running. Evaluate reporting the effective port and authentication modes for administrative diagnostics. Review the need and permissions for any session details separately. |
+| Backup | `backups.list` covers the archive inventory. Prioritize reporting the last successful backup and the outcome of the latest job when reliable metadata exists. Evaluate creation and download as permission-controlled operations. |
+| System information (Fireinfo) | `system.info` already reads selected fields from the local Fireinfo profile. Evaluate whether the profile submission setting is useful to report. |
+| Hardware vulnerabilities | Evaluate a read-only summary of local kernel-reported mitigation states. Keep an unavailable or unknown state distinct from a resolved or inapplicable finding. |
+| Shutdown and reboot | `updates.status` already reports whether an update requires a reboot. Consider reboot under the management permissions work in 7.4. Defer shutdown and reboot with a filesystem check unless a client needs them. |
+| GUI settings and credits | No monitoring requirement identified. |
+
+#### 7.8 API candidates from the Network menu
+
+This inventory uses the CGI sources and the open zone configuration page. Existing local CGI copies were retained when collecting the remaining sources. Verify release-specific details against the target Core Update before implementation.
+
+| WebGUI area | Candidate for API v2 |
+| --- | --- |
+| Zone configuration | `network.interfaces` reports zone interfaces and `network.vlans` reports configured VLANs. Evaluate read-only physical port assignments per zone, including unassigned ports, native or tagged membership and VLAN IDs. Distinguish the physical RED port from the logical PPPoE interface. Report bridge STP state and priority where relevant. Zone IPv4 addresses and prefix lengths are tracked in 7.6. |
+| Domain Name System | `network.dns` reports resolver configuration and server lists. Evaluate resolver health and per-server reachability. Account for the active check in 7.4 and include the sample time or an unavailable status. |
+| Web proxy | `services.status.web_proxy` indicates whether Squid is running. Evaluate read-only enablement and transparent mode by zone, along with effective ports. This covers the gap identified on the home page. |
+| URL filter | Evaluate enablement and the last successful blacklist update time as optional status fields. |
+| Update Accelerator | Where used, evaluate cache size, cached file count, bytes served from cache and pending downloads. |
+| DHCP server | `dhcp.leases` reports runtime leases. Add static reservations and enabled address pools by zone. Calculate utilization from address ranges and active leases and verify it on IPFire. DHCP DNS update credentials stay private. |
+| Link Layer Discovery Protocol | `services.status.lldp` reports the service state. Optionally expose LLDP peers with local interface, device name, peer port and advertised VLAN ID. |
+| Captive portal | Optional read-only monitoring from `captive.cgi` and `/var/ipfire/captive/{settings,clients}`: enablement for GREEN and BLUE and an active client count. The copied `captive/` directory contains the client-facing login, redirect and logo scripts. Keep coupon codes private. |
+| Connection Scheduler | If needed, report scheduled RED actions with their profile and schedule. |
+| Edit hosts | `network.hosts` already covers static hosts, including enabled state and PTR settings. Evaluate edits as management operations. |
+| DNS forwarding | Read configured forwarding rules with zone or domain, target nameservers, enabled state and DNSSEC exceptions. `network.dns` currently reports global resolver configuration. |
+| Static routes | Evaluate saved routes with destination, gateway, remark and enabled state. `network.routes` reports effective kernel routes. The saved list also contains disabled entries. |
+| Assign MAC address | For diagnostics, distinguish a configured RED MAC override from the effective address. `network.interfaces` already reports the MAC address of the reported interface. |
+| Wake on LAN | Evaluate the saved device list if needed. Treat sending wake requests as a permission-controlled management operation. |
+
+For read-only monitoring, evaluate DHCP reservations and pool utilization, DNS forwarding and per-zone proxy mode first. Follow with saved static routes and LLDP peers as needed.
+
+#### 7.9 API candidates from the Services menu
+
+The review uses the local CGI sources and the [IPFire Services menu documentation](https://www.ipfire.org/docs/configuration/services). The API v2 management page is covered in 7.5.
+
+| WebGUI page and source | Current coverage and candidate for API v2 |
+| --- | --- |
+| IPsec (`vpnmain.cgi`) | `services.status.vpn` reports the IKE service state. Evaluate reading the name, enablement and negotiated connection state per configured tunnel. `network.routes` already exposes IPsec routes. |
+| WireGuard (`wireguard.cgi`) | V2 has no peer status. Evaluate the peer display name, last handshake timestamp and byte counters. Report the timestamp as observed and define a time threshold for any status indicator. |
+| OpenVPN (`ovpnmain.cgi`) | `services.status` and `certificates.status` already cover the roadwarrior service and client certificates. Session counts and site-to-site tunnel states are tracked in 7.6. Evaluate server and CA certificate expiry if needed. |
+| Dynamic DNS (`ddns.cgi`) | Evaluate enablement, provider, result and timestamp of the last update attempt per configured entry where the source exposes them. Keep credentials private. |
+| Time server (`time.cgi`) | `services.status.ntp` reports the daemon state. Add synchronization status and last synchronization time where a reliable source provides them. |
+| Quality of Service (`qos.cgi`) | Optionally report enablement, configured uplink and downlink, and bytes and dropped packets by class where available from the runtime source. Class graphs belong to the historical metrics work in 7.6. |
+| ExtraHD (`extrahd.cgi`) | Relate detected and mounted devices to mount points and mount status. Filesystem usage by mount point is tracked in 7.6. Evaluate mounting and unmounting as management operations if needed. |
+| Optional WLAN access point (`wlanap.cgi`) | Where installed, evaluate read-only operational state, interface, channel and station count. Keep WLAN keys private. |
+
+Evaluate NTP synchronization and VPN states first for monitoring. Compare transient states and unavailable data sources with the target Core Update.
+
+#### 7.10 API candidates from the Firewall menu
+
+The inventory uses the local CGI sources and the [IPFire Firewall menu documentation](https://www.ipfire.org/docs/configuration/firewall). Start with read-only states and aggregate counters. Define permissions in 7.3 for detailed configuration views.
+
+| WebGUI page and source | Current coverage and candidate for API v2 |
+| --- | --- |
+| Firewall rules (`firewall.cgi`) | Evaluate counts of enabled and disabled rules and whether the saved configuration differs from the applied configuration. Assess a structured detail view if needed. |
+| Firewall groups (`fwhosts.cgi`) | If needed, inventory network, host, location and service objects and their group references for read-only configuration review. |
+| Firewall options (`optionsfw.cgi`) | Evaluate a read-only summary of effective default policies and logging options. |
+| Intrusion prevention (`ids.cgi`) | `services.status.ips` reports the service state. Evaluate enablement by zone and the last successful ruleset update by provider. IPS events are covered in 7.12. |
+| DNS firewall (`dnsbl.cgi`) | Evaluate enablement, list status and aggregate block counts where a reliable source exists. Expose custom block and allow lists only if needed. |
+| IP address blocklists (`ipblocklist.cgi`) | Evaluate enablement, update status and aggregate hits by list. Events are covered in 7.12. |
+| Location block (`location-block.cgi`) | Read enablement and, if needed, configured countries or groups. |
+| BLUE access (`wireless.cgi`) | If needed, report enablement and permitted device count. Define permissions before exposing a device list. |
+| iptables (`iptables.cgi`) | Evaluate aggregate packet and byte counters for the categories identified in 7.6. Treat saved rules and effective runtime rules as separate data sources. |
+
+Compare IPS ruleset status and firewall counters with the WebGUI first. Firewall write operations require a separate scope decision in 7.3 and 7.4.
+
+#### 7.11 API candidates from the IPFire menu
+
+| WebGUI page and source | Current coverage and candidate for API v2 |
+| --- | --- |
+| Pakfire (`pakfire.cgi`) | `updates.status` reports Core and package updates, running activity and reboot requirement. `addons.status` reports installed add-ons with versions and service state. Add catalog freshness using the server, Core and package list timestamps available in Pakfire. Job completion, end time and error details are tracked in 7.2. |
+| Package management within Pakfire | Evaluate a read-only catalog of available add-ons and versions if needed. Installation, removal, catalog refresh and upgrades are management operations. Define job status and required permissions for any approved actions. |
+
+The [IPFire Pakfire documentation](https://www.ipfire.org/docs/configuration/ipfire) and local CGI source inform this review. Verify timestamp and job-status semantics against the target Core Update.
+
+#### 7.12 API candidates from the Logs menu
+
+The local copies in `Server-Dateien/logs.cgi/` identify the sources below. The [IPFire Logs menu documentation](https://www.ipfire.org/docs/configuration/logs) provides the menu reference. `logs.cgi/api.cgi` identifies itself as IPFire API v1 revision 0.2.1. The daemon's own log is covered in 7.5.
+
+| WebGUI page | Verified source in the CGI copy | Candidate for API v2 |
+| --- | --- | --- |
+| Log summary | `summary.dat` reads daily reports in `/var/log/logwatch/`. | Evaluate reusing the existing daily summaries. Custom interval totals by source or severity may need aggregation from the underlying events. |
+| Log settings | `config.dat` uses `/var/ipfire/logging/settings`. | If needed, read retention, detail level and remote logging enablement. Changes are management operations. |
+| System log | `log.dat` uses `/var/log/messages` and `/var/log/mail`, including rotations. | Evaluate bounded structured events with timestamp, source and message from approved categories. |
+| Firewall log, IP/port/country views and IP address blocklist log | `firewalllog*.dat`, `ipblocklists.dat` and `showrequestfrom*.dat` use `/var/log/messages` and its rotations. | Prioritize counts by period, category or blocklist. Share parsing and filters across the overview and any later permission checks for detail queries. |
+| IPS log | `ids.dat` uses `/var/log/suricata/fast.log` and its rotations. | Evaluate counts by severity or category. Consider filtered events with timestamps and signature identifiers later. |
+| OpenVPN roadwarrior connection log | `ovpnclients.dat` queries `/var/ipfire/ovpn/clients.db` (SQLite). | Evaluate historical connection counts and session durations. Live sessions are tracked in 7.6. |
+| Proxy log, proxy reports and URL filter log | `proxylog.dat` uses Squid access logs, `calamaris.dat` uses Squid logs and SARG reports, and `urlfilter.dat` uses SquidGuard logs. | Evaluate aggregate accesses and blocks first. Detail views with client data and visited URLs require separate permissions and a concrete use case. |
+
+Start with the daily summaries and aggregate firewall and IPS events if the available data supports them. During implementation, verify fields and archive formats on the target system. For detail queries, define approved sources, time windows and result limits. Verify pagination across rotation and archives. Omit passwords, tokens and keys from the output.
 
 ### Phase 8 — Future Compatibility
 

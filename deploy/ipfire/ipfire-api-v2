@@ -1,14 +1,33 @@
 #!/bin/bash
+#############################################################################
+# IPFire API v2 - An API for the IPFire firewall                            #
+# Copyright (C) 2026 FMainz                                                 #
+#                                                                           #
+# SPDX-License-Identifier: GPL-3.0-only                                     #
+#                                                                           #
+# This program is free software: you can redistribute it and/or modify      #
+# it under the terms of the GNU General Public License, version 3,          #
+# as published by the Free Software Foundation.                             #
+#                                                                           #
+# This program is distributed in the hope that it will be useful,           #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of            #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the              #
+# GNU General Public License for more details.                              #
+#                                                                           #
+# You should have received a copy of the GNU General Public License         #
+# along with this program. If not, see <https://www.gnu.org/licenses/>.     #
+#############################################################################
 
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 program_dir=/usr/local/sbin
 runtime=/run/ipfire-api-v2
 perl=/usr/bin/perl
 no_autostart=/etc/sysconfig/ipfire-api-v2.no-autostart
+daemon_log=/var/log/ipfire-api-v2/daemon.log
 
 case "${1-}" in
-    start|stop|restart|status|daemon-start|daemon-stop|daemon-state|daemon-enable|daemon-disable) ;;
-    *) printf 'Usage: %s {start|stop|restart|status|daemon-start|daemon-stop|daemon-state|daemon-enable|daemon-disable}\n' "$0" >&2; exit 2 ;;
+    start|stop|restart|status|daemon-start|daemon-stop|daemon-state|daemon-enable|daemon-disable|daemon-reopen-log) ;;
+    *) printf 'Usage: %s {start|stop|restart|status|daemon-start|daemon-stop|daemon-state|daemon-enable|daemon-disable|daemon-reopen-log}\n' "$0" >&2; exit 2 ;;
 esac
 
 if (( EUID != 0 )); then
@@ -47,6 +66,10 @@ start_process() {
     local name=$1
     shift
     local pid started script=$program_dir/ipfire-api-$name.pl
+    local -a logging=()
+    if [[ $name == daemon ]]; then
+        logging=(IPFIRE_API_LOG_FILE="$daemon_log")
+    fi
 
     if running "$name" 2>/dev/null; then
         printf '%s already running (PID %s)\n' "$name" "$pid"
@@ -56,7 +79,7 @@ start_process() {
     (
         trap '' HUP
         exec </dev/null >/dev/null 2>&1
-        exec env -i PATH="$PATH" "$perl" "$script" "$@" \
+        exec env -i PATH="$PATH" "${logging[@]}" "$perl" "$script" "$@" \
             > >(logger -t "ipfire-api-$name" || cat >/dev/null) 2>&1
     ) 9>&- &
     pid=$!
@@ -145,6 +168,11 @@ case "$1" in
     daemon-start) start_process daemon ;;
     daemon-stop) stop_process daemon ;;
     daemon-state) daemon_state ;;
+    daemon-reopen-log)
+        if running daemon 2>/dev/null; then
+            kill -HUP "$pid"
+        fi
+        ;;
     daemon-enable) rm -f -- "$no_autostart" ;;
     daemon-disable) touch -- "$no_autostart" ;;
 esac

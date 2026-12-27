@@ -60,13 +60,24 @@ In der IPFire-WebGUI unter **Dienste → IPFire API v2** die gewünschten Client
 
 Der [Java-Client](https://raw.githubusercontent.com/FMainz/IPFire-API-v2/main/examples/java/ipfire-events.jar) ist ein separater Download für den eigenen Rechner. Das IPFire-Archiv enthält ausschließlich die dort benötigten Dateien und Anleitungen.
 
-Mit Java 11 oder neuer `java -jar ipfire-events.jar` starten. Als Adresse beispielsweise `wss://ipfire.local:8444/` eingeben, den Hostnamen an das IPFire-Zertifikat anpassen und den Token einfügen. Bei einem selbstsignierten Zertifikat eine vertrauenswürdige Kopie des öffentlichen Zertifikats auswählen. Nach dem Verbinden zeigt der Client die JSON-Ereignisse an.
+Mit Java 11 oder neuer `java -jar ipfire-events.jar` starten. Den Hostnamen aus dem IPFire-Zertifikat eingeben und den Token einfügen. Voreingestellt sind das Protokoll `wss` und der Port `8444`. Eine vollständige Adresse wie `wss://ipfire.local:8444/` lässt sich ebenfalls ins Hostfeld einfügen. Bei einem selbstsignierten Zertifikat eine vertrauenswürdige Kopie des öffentlichen Zertifikats auswählen. Nach dem Verbinden zeigt der Client die JSON-Ereignisse an.
+
+## Daemon-Protokoll und Logrotation
+
+Das IPFire-Init-Skript schreibt Meldungen zum Betrieb des Daemons und zu Client-Verbindungen nach `/var/log/ipfire-api-v2/daemon.log`. Startfehler, direkte Perl-Warnungen und Meldungen des Verwaltungsdienstes gehen weiterhin an Syslog.
+
+Das Protokoll erfasst WebSocket-Verbindungen und Trennungen mit Stufe `INFO`, dem authentifizierten Clientnamen sowie IP-Adresse und Port der Gegenstelle. Abgelehnte TCP-Verbindungen und WebSocket-Upgrades sowie fehlgeschlagene TLS-Handshakes erscheinen mit Stufe `WARN`. Die Verbindungseinträge enthalten keine Tokens oder Token-Hashes.
+
+Der Installer legt `/etc/logrotate.d/ipfire-api-v2` an. Bei jedem Aufruf prüft logrotate, ob die Protokolldatei zur wöchentlichen Rotation fällig ist oder bereits größer als 10 MiB ist. Leere Dateien werden übersprungen. Vier Archive bleiben erhalten. Jedes Archiv wird bei der folgenden Rotation komprimiert. Nach der Rotation öffnet der Daemon das Protokoll per `SIGHUP` erneut. Bestehende WebSocket-Verbindungen bleiben offen. Zum manuellen Wiederöffnen auf IPFire als Root `/etc/rc.d/init.d/ipfire-api-v2 daemon-reopen-log` ausführen.
+
+Beim direkten Start von `ipfire-api-daemon.pl` legt `IPFIRE_API_LOG_FILE` die Protokolldatei fest. Ohne diese Variable schreibt der Daemon seine Meldungen nach stderr. `IPFIRE_API_LOG_LEVEL` setzt die Mindeststufe (`TRACE`, `DEBUG`, `INFO`, `WARN` oder `ERROR`). Die Voreinstellung ist `INFO`.
 
 ## Zieldateibaum auf IPFire
 
 ```text
 /
 ├── etc/rc.d/init.d/ipfire-api-v2
+├── etc/logrotate.d/ipfire-api-v2
 ├── srv/web/ipfire/cgi-bin/api-admin.cgi
 ├── usr/local/
 │   ├── sbin/
@@ -87,6 +98,7 @@ Mit Java 11 oder neuer `java -jar ipfire-events.jar` starten. Als Adresse beispi
 │           ├── Config.pm
 │           ├── DHCP.pm
 │           ├── Diagnostics.pm
+│           ├── Logger.pm
 │           ├── NetworkConfig.pm
 │           ├── NetworkPolicy.pm
 │           ├── NetworkSettings.pm
@@ -99,7 +111,8 @@ Mit Java 11 oder neuer `java -jar ipfire-events.jar` starten. Als Adresse beispi
 │           ├── Smart.pm
 │           ├── System.pm
 │           └── WebSocket.pm
-└── var/ipfire/menu.d/EX-ipfire-api-v2.menu
+├── var/ipfire/menu.d/EX-ipfire-api-v2.menu
+└── var/log/ipfire-api-v2/daemon.log (entsteht beim Daemon-Start)
 ```
 
 Perl sucht ein Modul wie `IPFire::API::Server` relativ zu `/usr/local/lib` unter `IPFire/API/Server.pm`. Der Link liegt im Ordner `/usr/local/lib/IPFire/`. Von dort führt `../API` zum Modulordner `/usr/local/lib/API/`.

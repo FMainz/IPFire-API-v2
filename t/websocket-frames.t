@@ -1,3 +1,22 @@
+#############################################################################
+# IPFire API v2 - An API for the IPFire firewall                            #
+# Copyright (C) 2026 FMainz                                                 #
+#                                                                           #
+# SPDX-License-Identifier: GPL-3.0-only                                     #
+#                                                                           #
+# This program is free software: you can redistribute it and/or modify      #
+# it under the terms of the GNU General Public License, version 3,          #
+# as published by the Free Software Foundation.                             #
+#                                                                           #
+# This program is distributed in the hope that it will be useful,           #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of            #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the              #
+# GNU General Public License for more details.                              #
+#                                                                           #
+# You should have received a copy of the GNU General Public License         #
+# along with this program. If not, see <https://www.gnu.org/licenses/>.     #
+#############################################################################
+
 use strict;
 use warnings;
 
@@ -86,7 +105,7 @@ subtest 'JSON responses travel in text frames on the same connection' => sub {
         ['{"id":"' . $id . '","method":"system.ping"}', $id, undef],
     );
     my $input = join '', (map { client_frame(0x81, $_->[0]) } @requests), $close;
-    my $output = exchange($input, 0, sub { handle_request($_[0], 'monitoring') });
+    my $output = exchange($input, 0, sub { handle_request($_[0], { 'status.read' => 1, 'monitoring.read' => 1 }) });
 
     for my $case (@requests) {
         my (undef, $expected_id, $expected_error) = @$case;
@@ -115,7 +134,7 @@ subtest 'method failure allows another request on the same connection' => sub {
 
     my $input = client_frame(0x81, '{"id":"failed","method":"system.info"}')
         . client_frame(0x81, '{"id":"next","method":"system.ping"}') . $close;
-    my $output = exchange($input, 0, sub { handle_request($_[0], 'monitoring') });
+    my $output = exchange($input, 0, sub { handle_request($_[0], { 'status.read' => 1, 'monitoring.read' => 1 }) });
 
     for my $expected (
         { id => 'failed', error => { code => 'internal_error', message => 'Internal server error' } },
@@ -127,6 +146,29 @@ subtest 'method failure allows another request on the same connection' => sub {
     }
     is $output, $normal_close, 'connection closes normally';
     is_deeply \@warnings, ["API method system.info failed\n"], 'log identifies the method without exception details';
+};
+
+subtest 'status clients have a limited request and subscription scope' => sub {
+    my $request = sub { decode_json(handle_request($_[0], { 'status.read' => 1 }, 0, $_[1])) };
+    ok $request->('{"id":"ping","method":"system.ping"}')->{result}{pong}, 'status can ping';
+    ok exists $request->('{"id":"info","method":"system.info"}')->{result}, 'status can read system info';
+    is $request->('{"id":"red","method":"red.traffic"}')->{error}{code}, 'access_denied',
+        'status cannot read RED traffic';
+    my @subscriptions;
+    my $subscribe = sub { push @subscriptions, $_[0] };
+    is $request->('{"id":"red","method":"events.subscribe","params":{"event":"red.traffic"}}', $subscribe)
+        ->{error}{code}, 'access_denied', 'status cannot subscribe to RED traffic';
+    ok $request->('{"id":"all","method":"events.subscribe","params":{"event":"*"}}', $subscribe)
+        ->{result}{subscribed}, 'status can subscribe to all authorized events';
+    is_deeply \@subscriptions, ['system.info'], 'only system info was subscribed';
+
+    my $monitoring = { 'monitoring.read' => 1 };
+    is decode_json(handle_request('{"id":"ping","method":"system.ping"}', $monitoring))
+        ->{error}{code}, 'access_denied', 'monitoring can be granted independently of basic status';
+    ok exists decode_json(handle_request('{"id":"red","method":"red.traffic"}', $monitoring))
+        ->{result}, 'monitoring alone can read RED traffic';
+    is decode_json(handle_request('{"id":"all","method":"events.subscribe","params":{"event":"*"}}', {}))
+        ->{error}{code}, 'access_denied', 'a client without permissions cannot subscribe';
 };
 
 subtest 'partial input is retained until its frame is complete' => sub {

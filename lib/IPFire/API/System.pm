@@ -1,3 +1,22 @@
+#############################################################################
+# IPFire API v2 - An API for the IPFire firewall                            #
+# Copyright (C) 2026 FMainz                                                 #
+#                                                                           #
+# SPDX-License-Identifier: GPL-3.0-only                                     #
+#                                                                           #
+# This program is free software: you can redistribute it and/or modify      #
+# it under the terms of the GNU General Public License, version 3,          #
+# as published by the Free Software Foundation.                             #
+#                                                                           #
+# This program is distributed in the hope that it will be useful,           #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of            #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the              #
+# GNU General Public License for more details.                              #
+#                                                                           #
+# You should have received a copy of the GNU General Public License         #
+# along with this program. If not, see <https://www.gnu.org/licenses/>.     #
+#############################################################################
+
 package IPFire::API::System;
 
 use strict;
@@ -40,6 +59,7 @@ sub system_info {
         kernel_version => defined($kernel_name) ? $kernel_release : undef,
         %{_hardware_info($machine)},
         cpu            => _cpu_counters(),
+        load_average   => _load_average(),
         memory         => _memory_info(),
         disk           => { root => _root_usage(), sda => _sda_counters() },
         smart          => smart_snapshot(),
@@ -115,15 +135,32 @@ sub _cpu_counters {
     return { total => $total, idle => $fields[3] + $fields[4] };
 }
 
+sub _load_average {
+    my @keys = qw(1m 5m 15m);
+    my %load = map { $_ => undef } @keys;
+    my $line = _first_line($ENV{IPFIRE_API_LOADAVG_FILE} // '/proc/loadavg');
+    return \%load unless defined $line;
+    my @fields = split ' ', $line;
+    return \%load if @fields < 3 || grep { !/\A[0-9]+(?:\.[0-9]+)?\z/ } @fields[0 .. 2];
+    @load{@keys} = map { 0 + $_ } @fields[0 .. 2];
+    return \%load;
+}
+
 sub _memory_info {
     my %keys = (MemTotal => 'total', MemAvailable => 'available', MemFree => 'free',
-        Buffers => 'buffers', Cached => 'cached');
-    my %memory = map { $_ => undef } values %keys;
-    if (open my $file, '<', '/proc/meminfo') {
+        Buffers => 'buffers', Cached => 'cached', Shmem => 'shared',
+        SwapTotal => 'swap_total', SwapFree => 'swap_free');
+    my %memory = map { $_ => undef } (values %keys, 'swap_used');
+    my $path = $ENV{IPFIRE_API_MEMINFO_FILE} // '/proc/meminfo';
+    if (open my $file, '<', $path) {
         while (my $line = <$file>) {
             next unless $line =~ /\A(\w+):\s+([0-9]+)\s+kB\s*\z/ && exists $keys{$1};
             $memory{$keys{$1}} = $2 * 1024;
         }
+    }
+    if (defined($memory{swap_total}) && defined($memory{swap_free})
+            && $memory{swap_free} <= $memory{swap_total}) {
+        $memory{swap_used} = $memory{swap_total} - $memory{swap_free};
     }
     return \%memory;
 }

@@ -60,13 +60,24 @@ In the IPFire web interface, open **Services → IPFire API v2**, save the allow
 
 The [Java client](https://raw.githubusercontent.com/FMainz/IPFire-API-v2/main/examples/java/ipfire-events.jar) is a separate download for your computer. The IPFire archive contains the files and instructions needed on IPFire.
 
-Run `java -jar ipfire-events.jar` with Java 11 or later. Enter a URL such as `wss://ipfire.local:8444/`, using the hostname from your IPFire certificate, and paste the token. For a self-signed certificate, select a trusted copy of the public certificate. The client displays JSON events after connecting.
+Run `java -jar ipfire-events.jar` with Java 11 or later. Enter the hostname from your IPFire certificate and paste the token. The defaults are protocol `wss` and port `8444`. You can also paste a full address such as `wss://ipfire.local:8444/` into the host field. For a self-signed certificate, select a trusted copy of the public certificate. The client displays JSON events after connecting.
+
+## Daemon logging and rotation
+
+The IPFire init script writes daemon lifecycle and client messages to `/var/log/ipfire-api-v2/daemon.log`. Startup failures, direct Perl warnings, and the administration service still go to syslog.
+
+WebSocket connections and disconnections are logged at `INFO` with the authenticated client name and numeric peer address and port. Rejected TCP connections, rejected upgrades and TLS handshake failures are logged at `WARN`. The connection log entries omit tokens and token digests.
+
+The installer adds `/etc/logrotate.d/ipfire-api-v2`. When logrotate runs, it rotates a nonempty log weekly or sooner if it exceeds 10 MiB. It keeps four archives and starts compressing each archive on the following rotation. The rotation sends `SIGHUP` to the daemon to reopen the log while existing WebSocket connections stay open. To request a reopen manually on IPFire, run `/etc/rc.d/init.d/ipfire-api-v2 daemon-reopen-log` as root.
+
+When starting `ipfire-api-daemon.pl` directly, set `IPFIRE_API_LOG_FILE` to use a file. Without it, daemon messages go to stderr. `IPFIRE_API_LOG_LEVEL` sets the minimum level (`TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR`) and defaults to `INFO`.
 
 ## Installed file tree on IPFire
 
 ```text
 /
 ├── etc/rc.d/init.d/ipfire-api-v2
+├── etc/logrotate.d/ipfire-api-v2
 ├── srv/web/ipfire/cgi-bin/api-admin.cgi
 ├── usr/local/
 │   ├── sbin/
@@ -87,6 +98,7 @@ Run `java -jar ipfire-events.jar` with Java 11 or later. Enter a URL such as `ws
 │           ├── Config.pm
 │           ├── DHCP.pm
 │           ├── Diagnostics.pm
+│           ├── Logger.pm
 │           ├── NetworkConfig.pm
 │           ├── NetworkPolicy.pm
 │           ├── NetworkSettings.pm
@@ -99,7 +111,8 @@ Run `java -jar ipfire-events.jar` with Java 11 or later. Enter a URL such as `ws
 │           ├── Smart.pm
 │           ├── System.pm
 │           └── WebSocket.pm
-└── var/ipfire/menu.d/EX-ipfire-api-v2.menu
+├── var/ipfire/menu.d/EX-ipfire-api-v2.menu
+└── var/log/ipfire-api-v2/daemon.log (created on daemon startup)
 ```
 
 Perl looks for a module such as `IPFire::API::Server` at `IPFire/API/Server.pm` relative to `/usr/local/lib`. The link sits in `/usr/local/lib/IPFire/`. From there, `../API` points to the module directory at `/usr/local/lib/API/`.

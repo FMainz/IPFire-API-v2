@@ -176,13 +176,23 @@ Die folgenden Befehle im Projektverzeichnis mit demselben lokalen Benutzerkonto 
 
 ```sh
 perl bin/ipfire-api-clients.pl add testuser
+perl bin/ipfire-api-clients.pl add health-check status
 perl bin/ipfire-api-clients.pl list
+perl bin/ipfire-api-clients.pl set-permissions health-check status.read monitoring.read
+perl bin/ipfire-api-clients.pl rotate health-check
 perl bin/ipfire-api-clients.pl revoke testuser
 ```
 
-`add` legt einen Client mit der Rolle `monitoring` an und gibt dessen Token einmalig aus. Den Token im Client hinterlegen. Das Werkzeug speichert einen SHA-256-Hash im privaten Client-Verzeichnis des Daemons. Für Tests einen eigenen Namen wie `smoke-test` verwenden.
+Die IPFire-WebGUI bietet eine Checkbox pro Berechtigung. Auf der lokalen Kommandozeile lassen sich dieselben Rechte zuweisen. Für neue Clients sind beide Leserechte voreingestellt. Bestehende `monitoring`-Einträge erhalten beide Rechte, bestehende `status`-Einträge nur `status.read`. Ihre Tokens bleiben gültig. Die CLI unterstützt diese Namen weiterhin als Vorlagen für `add` und `set-role`.
 
-Clients senden beim WebSocket-Upgrade über TLS den Header `Authorization: Bearer <token>`. Bei fehlenden, ungültigen oder widerrufenen Tokens antwortet der Server mit HTTP 401. Die Monitoring-Rolle erlaubt `system.ping` und `system.info`. Ein Widerruf gilt für nachfolgende Anfragen auf bestehenden Verbindungen und für alle neuen Verbindungen. Der Daemon übernimmt neu angelegte und widerrufene Zugänge ohne Neustart.
+| Berechtigung | Umfang |
+| --- | --- |
+| `status.read` | `system.ping`, `system.info` und das Ereignis `system.info` |
+| `monitoring.read` | Alle übrigen derzeit verfügbaren lesenden Methoden und ihre Ereignisse |
+
+Beide Rechte lassen sich unabhängig voneinander vergeben. Ein Abonnement mit `*` umfasst die durch die aktuellen Rechte erlaubten Ereignisse. Sind alle Checkboxen abgewählt, bleibt der Token gültig und verliert den Zugriff auf API-Daten.
+
+Beim Anlegen und Ersetzen wird der Token einmalig angezeigt. Das Werkzeug speichert einen SHA-256-Hash im privaten Client-Verzeichnis des Daemons. Clients senden beim WebSocket-Upgrade über TLS den Header `Authorization: Bearer <token>`. Bei fehlenden, ungültigen oder widerrufenen Tokens antwortet der Server mit HTTP 401. Bei einer Änderung der Berechtigungen bleibt der aktuelle Token gültig. Nach einem Tokenwechsel oder dem Löschen des Clients ist der alte Token für neue Verbindungen und für nachfolgende Anfragen und Ereignisse auf offenen Verbindungen ungültig. Der Daemon prüft die aktuellen Berechtigungen bei jeder Anfrage und vor dem Senden von Ereignissen.
 
 ### Verbindungs- und Anfragelimits
 
@@ -313,7 +323,9 @@ Fehler enthalten `code` und `message`. Hat die Anfrage keine gültige ID, lautet
 | `hostname`, `ipfire_release`, `uptime_seconds`, `kernel_version` | Hostname, IPFire-Version, ganze Sekunden seit dem Start und laufender Kernel |
 | `architecture`, `cpu_model`, `cpu_count`, `model`, `vendor`, `virtual` | Hardwaredaten aus Fireinfo. Für die Architektur dient der Kernel als Ersatzquelle. |
 | `cpu.total`, `cpu.idle` | Kumulative CPU-Zähler aus `/proc/stat`. Der Leerlaufzähler enthält die I/O-Wartezeit. |
-| `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached` | Byte-Werte aus `/proc/meminfo` |
+| `load_average.1m`, `load_average.5m`, `load_average.15m` | Numerischer Linux Load Average aus `/proc/loadavg`, keine Prozentwerte oder kumulativen CPU-Zähler |
+| `memory.total`, `memory.available`, `memory.free`, `memory.buffers`, `memory.cached`, `memory.shared` | Byte-Werte aus `/proc/meminfo`; `shared` entspricht `Shmem` |
+| `memory.swap_total`, `memory.swap_free`, `memory.swap_used` | Swap in Bytes aus `/proc/meminfo`; belegt = Gesamt minus frei (Null bei deaktiviertem Swap; `null` bei fehlenden oder widersprüchlichen Ausgangswerten) |
 | `disk.root` | `total`, `used` und `available` in Bytes sowie `use_percent` |
 | `disk.sda` | Abgeschlossene Lese- und Schreibvorgänge, gelesene und geschriebene Sektoren, laufende I/O-Vorgänge und I/O-Zeit in Millisekunden aus `/proc/diskstats` |
 | `smart` | Letzter SMART-Gesundheitsstatus und verfügbare Messwerte für `/dev/sda` mit `sampled_at` in Unix-Sekunden |
@@ -581,16 +593,23 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 - [ ] Wiederverwendbare IPFire-Systemschnittstellen und Funktionen ermitteln.
 - [ ] Die benötigten lesenden v2-Methoden und Ereignisse für Systeminformationen, RED-Verbindungsstatus, Datenverkehr, Netzwerk, DHCP-Leases, Dienste, Add-ons und Update-Status implementieren. Auf den bestehenden Ereignissen `system.info` und `red.status` aufbauen.
 - [ ] Die v2-Daten auf IPFire mit API v1 vergleichen und prüfen, ob sie den vereinbarten Monitoring-Umfang und den Datenbedarf von HA-IPFire abdecken.
+- [ ] Offene Unterschiede zu v1 klären: SMART-Felder `remaining_lifetime` und `uncorrectable_errors`, Backup-Auftragsstatus sowie Abschlussstatus, Exitcode und Fehlerdetails von Pakfire-Aufträgen. IPv6-Nachbarn und den Bedarf an der ursprünglichen Routenzeile prüfen.
 
 #### 7.3 Benutzer- und Clientverwaltung erweitern
 
-- [ ] Ausgehend von der vorhandenen Monitoring-Rolle mit Lesezugriff festlegen, welche Rechte Benutzer und API-Clients für Monitoring und Verwaltung benötigen.
-- [ ] Die Verwaltungsseite um Rollenzuweisung und Verwaltung der Client-Zugangsdaten erweitern, einschließlich Austausch und Widerruf von Tokens.
-- [ ] Prüfen, dass jede Rolle ihre erlaubten Operationen ausführen kann und die übrigen abgewiesen werden. Sicherstellen, dass bestehende Monitoring-Clients ihren Lesezugriff behalten.
+- [x] Basisstatus und Monitoring als einzelne Client-Berechtigungen speichern. Die Rechte bestehender `monitoring`- und `status`-Einträge erhalten.
+- [x] Client-Berechtigungen per Checkbox in der WebGUI und über die Kommandozeile verwalten. Tokenwechsel und Widerruf bleiben verfügbar. Benutzer melden sich über die bestehende IPFire-WebGUI an.
+- [x] Rechteänderungen, bestehende Einträge, Tokenwechsel und Rechte für Anfragen und Ereignisse lokal testen.
+- [x] Die gesamte Testsuite auf titan einschließlich paralleler TLS-WebSocket-Verbindungen ausführen. Alle 282 Tests bestanden.
+- [x] Die Checkboxen auf IPFire mit dem Java-Client prüfen. Beide Leserechte einzeln, gemeinsam und ohne Rechte getestet. Ohne Rechte war die Verbindung erfolgreich und `watch-all` lieferte `access_denied`.
+- [x] Den Tokenwechsel auf IPFire prüfen.
+- [x] Auf IPFire bestätigen, dass das Setzen und Entziehen von Rechten bei bestehender WebSocket-Verbindung wirksam wird.
+- [ ] Berechtigungen zusammen mit den jeweiligen API-Methoden ergänzen. Vorgemerkt sind RED verbinden und trennen, Updates installieren, freigegebene Protokolle lesen sowie Proxy-Einstellungen lesen und ändern.
 
 #### 7.4 Freigegebene Verwaltungsoperationen aus API v1 übertragen
 
 - [ ] Festlegen, wie v2 die vier v1-Operationen behandelt: RED verbinden, RED trennen, IPFire aktualisieren und IPFire neu starten.
+- [ ] PPP-Profilliste und Profilwechsel, aktive DNS-Resolver-Tests, Backup-Downloads und die Steuerung von Add-on-Diensten bewerten. Für freigegebene Operationen die Berechtigungen festlegen.
 - [ ] Nach Einführung des Berechtigungsmodells die im Funktionsumfang freigegebenen Operationen implementieren. Validierung, Rechteprüfung und die Rückmeldung von Erfolg oder Fehler an Clients festlegen.
 - [ ] Freigegebene Operationen auf IPFire prüfen, bevor Clients sie verwenden können.
 
@@ -605,7 +624,132 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 - [x] Prüfen, dass die IPFire-WebGUI beim Anlegen eines Clients dessen Token anzeigt.
 - [x] Prüfen, dass beim Löschen eines Clients über die IPFire-WebGUI dessen Eintrag aus der Client-Liste verschwindet.
 - [x] Auf IPFire prüfen, dass über die WebGUI gespeicherte Netzwerkeinstellungen automatisch wirksam werden.
+- [x] Die Logrotation des Daemons auf IPFire Core Update 206 prüfen. Der Daemon behielt seine PID und ein bereits verbundener Java-WebSocket-Client empfing weiterhin Ereignisse.
+- [x] Daemon-Logeinträge für Client-Anmeldungen, Trennungen und Ablehnungen ergänzen. Fehlgeschlagene Anmeldungen und das Auslassen von Zugangsdaten lokal testen.
+- [ ] Den aktualisierten Integrationstest für Verbindungslogs auf einem Host mit TCP-Loopback ausführen und die neuen Einträge auf IPFire prüfen. Interne Fehler bei API-Aufrufen über den Daemon-Logger ausgeben.
 - [ ] Installation und Konfiguration dokumentieren.
+
+#### 7.6 Monitoring-Kandidaten aus der IPFire-WebUI
+
+Der Rundgang auf IPFire Core Update 206 hat diese möglichen Erweiterungen ergeben. Vor der Umsetzung die Datenquellen und Abnahmetests festlegen.
+
+| Bereich der WebUI | Kandidat für API v2 |
+| --- | --- |
+| Startseite | Das WAN-Gateway in `red.status` und die IPv4-Adressen mit Präfixlänge der lokalen Zonen ausgeben. Das Gateway mit der PPPoE-Standardroute abgleichen. Zonenstatus und transparenten Proxy-Modus bei der Proxy-Seite weiter prüfen. |
+| CPU und Last | Load Average für 1, 5 und 15 Minuten implementiert und auf Core Update 207 geprüft (Live-WebSocket-Ereignis; Werte mit dem Telemetriediagramm bei abweichender Messzeit plausibel). Einzelne CPU-Zeitzähler ergänzen, die Bedeutung von `total` und `idle` beibehalten. Taktfrequenz je logischer CPU prüfen, soweit verfügbar. |
+| Arbeitsspeicher | Gemeinsam genutzter Speicher und Swap-Größe, freier und belegter Swap in Bytes implementiert und auf Core Update 207 im Live-WebSocket-Ereignis geprüft. Die Swap-Belegung stimmte mit 48 KiB exakt mit dem Telemetriediagramm überein; RAM-Größe, Cache und Puffer waren plausibel. Die Berechnung des benutzten RAM und seines Prozentwerts vor Übernahme mit der WebUI abgleichen. |
+| Dienste | RSS in Bytes für System- und Add-on-Dienste ergänzen. Mit der WebUI abgleichen, welche Prozesse zu einem Dienst zählen. Den Autostart von Add-ons getrennt vom Laufzustand ausgeben. |
+| Laufwerke und Dateisysteme | Zuerst Speicher- und Inode-Belegung je Mountpoint ergänzen. Danach Lese- und Schreibzähler weiterer Laufwerke und Partitionen sowie den Zustand `active`/`standby` prüfen, ohne Laufwerke dafür zu wecken. Offene SMART-Felder stehen in 7.2. |
+| MD-RAID-Status | Optionales lesendes Monitoring für Linux-Software-RAID prüfen. Je Verbund Name, RAID-Level, Zustand und gegebenenfalls den Fortschritt von Wiederaufbau oder Synchronisierung liefern. Eine leere Liste von einer nicht verfügbaren Statusquelle unterscheiden. |
+| Netzwerkdiagnose | Zuerst aktuelle Anzahl und Limit der Conntrack-Einträge erfassen. Die vorhandene Quelle der Gateway-Latenz und die Kategorien und Einheiten der Firewall-Zähler abgleichen. Routenflags wie `linkdown` prüfen. |
+| Verbindungen | Nach Anzahl und Limit auch aggregierte Conntrack-Zahlen nach Protokoll oder Zustand prüfen. Den Bedarf an einzelnen Einträgen klären und Filter, Ergebnisgrenzen und Berechtigungen festlegen, bevor Adressen und Ports ausgegeben werden. |
+| Net-Traffic | Vorhandene Empfangs-, Sende- und Gesamtbytes je Schnittstelle prüfen. Mit Tages- und Monatssummen beginnen und die auf IPFire verfügbaren vnStat-Daten sowie deren Zeitraumgrenzen abgleichen. Fünfminuten- und Stundensummen sowie die Tage mit dem höchsten Datenvolumen bei Bedarf bewerten. |
+| OpenVPN-Statistiken | Anzahl aktiver Roadwarrior-Sitzungen sowie Name und Zustand konfigurierter Standorttunnel prüfen. Null aktive Sitzungen von fehlenden Daten unterscheiden. Sitzungsdauer und Bytezähler anhand gefüllter Ansichten bewerten. |
+| Hardwaresensoren | Die ACPI-Thermalzonen der WebUI mit `system.info.sensors` auf IPFire vergleichen. Messwerte für fehlende Zonen ergänzen. |
+| Verlaufsabruf | Core Update 207 ersetzt collectd durch [telemetryd](https://www.ipfire.org/blog/ipfire-2-29-core-update-207-released-see-what-your-firewall-is-doing). Vor dem Verlaufsabruf die neuen Datenquellen und Kompatibilität mit älteren Core Updates prüfen. Den Zugriff auf gespeicherte IPFire-Zeitreihen und deren Zusammenfassungen gemeinsam für CPU, Takt, Last, Speicher, Laufwerks-I/O, internen und externen Netzwerkverkehr, Netzwerkdiagnose und Temperaturen bewerten. Live-Zähler für WAN und lokale Zonen sind vorhanden. |
+| Add-on WIO | Eine optionale, lesende Geräteübersicht prüfen. Hostname oder FQDN, IP-Adresse, Zone, aktivierte Prüfung, Prüfmethode, letzten Prüfzeitpunkt und Zustand `online`/`offline`/`unknown` erfassen. Bestehende WIO-Ergebnisse lesen und veraltete oder nicht verfügbare Daten kenntlich machen. |
+| Add-on IPTraffic | Optionalen Lesezugriff auf empfangene und gesendete Datenmengen je überwachtem Client für Gesamt, Monat, Woche und Heute prüfen. Zeitraumgrenzen abgleichen und Clientdiagramme beim Verlaufsabruf berücksichtigen. Die ARP-Geräteliste ist über `network.neighbors` bereits verfügbar. |
+
+Die IPTraffic-Übersicht und ihre aufklappbare ARP-Tabelle wurden auf Core Update 206 nach Anpassung der Subnetzprüfung und der Sprachtexte im Add-on geprüft. Die API-Anbindung ist vorgemerkt.
+
+#### 7.7 API-Kandidaten aus dem Menü System
+
+Grundlage sind die [IPFire-Dokumentation zum Menü System](https://www.ipfire.org/docs/configuration/system) und die Screenshots zu Mailversand und Fernwartung auf Core Update 208.
+
+| Bereich der WebUI | Kandidat für API v2 |
+| --- | --- |
+| Startseite und Einwahl | `red.status` liefert bereits den WAN-Verbindungszustand und das aktive PPP-Profil. Gateway und Zonenadressen sind in 7.6 erfasst. Profilnamen und Verbindungstyp prüfen. Zugangsdaten des Providers bleiben geschützt. Der Profilwechsel ist in 7.4 erfasst. |
+| WLAN-Client | Bei Nutzung von WLAN für RED den lesenden Abruf von Verbindungszustand und, soweit verfügbar, Signalstärke prüfen. WLAN-Zugangsdaten bleiben geschützt. |
+| Mailversand | Prüfen, ob die Angaben „aktiviert“ und „konfiguriert“ bei der Diagnose von Benachrichtigungen helfen. SMTP-Zugangsdaten und Empfängeradressen gehören nicht in die Monitoring-Antwort. |
+| Fernwartung | `services.status` meldet, ob der SSH-Daemon läuft. Für die administrative Diagnose den wirksamen Port und die erlaubten Anmeldeverfahren prüfen. Bedarf und Berechtigungen für Sitzungsdetails eigens klären. |
+| Sicherung | `backups.list` liefert den Dateibestand. Die letzte erfolgreiche Sicherung und das Ergebnis des jüngsten Auftrags priorisieren, sofern verlässliche Metadaten vorliegen. Erstellung und Download als Operationen mit eigener Berechtigung prüfen. |
+| Systeminformationen (Fireinfo) | `system.info` liest bereits ausgewählte Felder des lokalen Fireinfo-Profils. Prüfen, ob der Status der Profilübermittlung relevant ist. |
+| Hardware-Schwachstellen | Eine lesende Übersicht der vom lokalen Kernel gemeldeten Schutzmaßnahmen prüfen. Fehlende oder unbekannte Zustände von behobenen oder nicht zutreffenden Befunden unterscheiden. |
+| Herunterfahren und Neustart | `updates.status` meldet bereits, ob nach einem Update ein Neustart erforderlich ist. Neustart im Rahmen der Verwaltungsrechte in 7.4 bewerten. Herunterfahren und Neustart mit Dateisystemprüfung erst bei Bedarf vorsehen. |
+| WebUI-Einstellungen und Danksagungen | Kein Bedarf fürs Monitoring erkennbar. |
+
+#### 7.8 API-Kandidaten aus dem Menü Netzwerk
+
+Die Bestandsaufnahme stützt sich auf die CGI-Quellen und die geöffnete Zonenansicht. Bereits vorhandene lokale CGI-Kopien wurden beim Ergänzen des Bestands beibehalten. Versionsabhängige Details vor der Umsetzung auf dem Ziel-Core-Update prüfen.
+
+| Bereich der WebUI | Kandidat für API v2 |
+| --- | --- |
+| Zonen einrichten | `network.interfaces` liefert die Zonenschnittstellen und `network.vlans` die konfigurierten VLANs. Die lesende Zuordnung physischer Ports je Zone prüfen, einschließlich unbelegter Ports, nativer oder getaggter Zuordnung und VLAN-IDs. Den physischen RED-Port von der logischen PPPoE-Schnittstelle unterscheiden. Bei Bridges gegebenenfalls STP-Status und Priorität ausgeben. IPv4-Adressen und Präfixlängen der Zonen sind in 7.6 erfasst. |
+| Domain Name System | `network.dns` liefert Resolver-Konfiguration und Serverlisten. Resolver-Funktion und Erreichbarkeit je Server als Diagnose prüfen. Den aktiven Test aus 7.4 berücksichtigen und Messzeit beziehungsweise nicht verfügbaren Status ausweisen. |
+| Web-Proxy | `services.status.web_proxy` meldet, ob Squid läuft. Aktivierung und transparenten Modus je Zone sowie die wirksamen Ports lesend prüfen. Damit den offenen Punkt der Startseite abdecken. |
+| URL-Filter | Aktivierung und Zeitpunkt der letzten erfolgreichen Sperrlistenaktualisierung als optionale Statuswerte prüfen. |
+| Update-Accelerator | Bei Nutzung Cache-Größe, Anzahl gespeicherter Dateien, aus dem Cache gelieferte Bytes und ausstehende Downloads prüfen. |
+| DHCP-Server | `dhcp.leases` liefert die Laufzeitleases. Statische Reservierungen und aktivierte Adresspools je Zone ergänzen. Poolbelegung anhand von Adressbereichen und aktiven Leases berechnen und auf IPFire abgleichen. DHCP-DNS-Update-Schlüssel bleiben geschützt. |
+| Link-Layer-Discovery-Protokoll | `services.status.lldp` liefert den Dienstzustand. Optional erkannte LLDP-Nachbarn mit lokaler Schnittstelle, Gerätename, Gegenport und gemeldeter VLAN-ID ausgeben. |
+| Captive-Portal | Optional lesend auswerten. `captive.cgi` und `/var/ipfire/captive/{settings,clients}` liefern die Grundlage für die Aktivierung in GREEN und BLUE sowie die Zahl aktiver Clients. Im kopierten Ordner `captive/` liegen die Anmeldung, die Weiterleitung und das Logo für Portalnutzer. Gutscheincodes bleiben geschützt. |
+| Connection Scheduler | Bei Bedarf geplante RED-Aktionen mit Profil und Zeitplan lesend ausgeben. |
+| Hosts bearbeiten | `network.hosts` deckt statische Hosts samt Aktivierungsstatus und PTR-Einstellung bereits ab. Änderungen als Verwaltungsoperation bewerten. |
+| DNS-Weiterleitung | Konfigurierte Weiterleitungen mit Zone bzw. Domain, Ziel-Nameservern, Aktivierungsstatus und DNSSEC-Ausnahme lesend erfassen. Derzeit liefert `network.dns` die globale Resolver-Konfiguration. |
+| Statische Routen | Gespeicherte Routen mit Ziel, Gateway, Anmerkung und Aktivierungsstatus prüfen. `network.routes` liefert die wirksamen Kernel-Routen. Die gespeicherte Liste enthält auch deaktivierte Einträge. |
+| MAC-Adresse zuweisen | Bei Diagnosebedarf konfigurierte RED-MAC-Vorgabe und wirksame MAC-Adresse unterscheiden. `network.interfaces` liefert bereits die MAC der gemeldeten Schnittstelle. |
+| Wake On LAN | Bei Bedarf die gespeicherte Geräteliste prüfen. Das Aufwecken als Verwaltungsoperation mit eigener Berechtigung bewerten. |
+
+Für lesendes Monitoring zuerst DHCP-Reservierungen und Poolbelegung, DNS-Weiterleitungen sowie den Proxy-Modus je Zone prüfen. Gespeicherte statische Routen und LLDP-Nachbarn folgen nach Bedarf.
+
+#### 7.9 API-Kandidaten aus dem Menü Dienste
+
+Abgleich anhand der lokalen CGI-Quellen und der [IPFire-Dokumentation zum Menü Dienste](https://www.ipfire.org/docs/configuration/services). Die API-v2-Verwaltungsseite ist bereits in 7.5 erfasst.
+
+| WebUI-Seite und Quelle | Stand und Kandidat für API v2 |
+| --- | --- |
+| IPsec (`vpnmain.cgi`) | `services.status.vpn` meldet den IKE-Dienstzustand. Optional je konfiguriertem Tunnel Name, Aktivierung und Zustand der ausgehandelten Verbindung lesen. IPsec-Routen sind über `network.routes` bereits verfügbar. |
+| WireGuard (`wireguard.cgi`) | V2 liefert keinen Peer-Status. Pro Peer Anzeigename, Zeitpunkt des letzten Handshakes und Bytezähler prüfen. Ein älterer Handshake ist als Messwert auszugeben. Für eine Statusanzeige deren Zeitgrenze festlegen. |
+| OpenVPN (`ovpnmain.cgi`) | Roadwarrior-Dienst und Clientzertifikate sind über `services.status` und `certificates.status` abgedeckt. Sitzungszahlen und Zustand der Standorttunnel stehen in 7.6. Bei Bedarf Ablaufdaten der Server- und CA-Zertifikate prüfen. |
+| Dynamisches DNS (`ddns.cgi`) | Für konfigurierte Einträge Aktivierung, Provider, Status und Zeitpunkt des letzten Aktualisierungsversuchs prüfen, soweit die Quelle diese Felder liefert. Zugangsdaten bleiben geschützt. |
+| Zeitserver (`time.cgi`) | `services.status.ntp` meldet den Laufzustand. Synchronisationszustand und Zeitpunkt der letzten Synchronisierung ergänzen, soweit zuverlässig verfügbar. |
+| Dienstgüte / QoS (`qos.cgi`) | Optional Aktivierung, konfigurierten Up- und Downlink sowie Bytes und verworfene Pakete je Klasse erfassen, sofern die Laufzeitquelle diese Werte liefert. Klassendiagramme gehören zum Verlaufsabruf aus 7.6. |
+| ExtraHD (`extrahd.cgi`) | Erkannten und eingehängten Datenträgern Mountpoints und Zustand zuordnen. Belegung je Mountpoint ist bereits in 7.6 vorgemerkt. Ein- und Aushängen erst bei Bedarf als Verwaltungsoperation bewerten. |
+| Optionaler WLAN-Access-Point (`wlanap.cgi`) | Bei vorhandenem Add-on lesend Betriebszustand, Schnittstelle, Kanal und Stationsanzahl prüfen. WLAN-Schlüssel bleiben geschützt. |
+
+Für das Monitoring zuerst NTP-Synchronisierung und VPN-Zustände prüfen. Kurzzeitige Zustandswechsel und fehlende Statusquellen auf dem Ziel-Core-Update abgleichen.
+
+#### 7.10 API-Kandidaten aus dem Menü Firewall
+
+Die Zuordnung folgt den lokalen CGI-Quellen und der [IPFire-Dokumentation zum Menü Firewall](https://www.ipfire.org/docs/configuration/firewall). Der erste Umfang besteht aus lesenden Zuständen und aggregierten Kennzahlen. Für detaillierte Konfigurationsansichten die Berechtigungen aus 7.3 festlegen.
+
+| WebUI-Seite und Quelle | Stand und Kandidat für API v2 |
+| --- | --- |
+| Firewallregeln (`firewall.cgi`) | Anzahl aktivierter und deaktivierter Regeln sowie Abweichung zwischen gespeicherter und angewandter Konfiguration prüfen. Eine strukturierte Detailansicht bei Bedarf bewerten. |
+| Firewallgruppen (`fwhosts.cgi`) | Bei Bedarf Netz-, Host-, Standort- und Dienstobjekte samt Gruppenreferenzen für eine lesende Konfigurationsprüfung erfassen. |
+| Firewalloptionen (`optionsfw.cgi`) | Eine lesende Übersicht der wirksamen Standardrichtlinien und der Protokollierungsoptionen prüfen. |
+| Einbruchsprävention / IPS (`ids.cgi`) | `services.status.ips` liefert den Dienstzustand. Aktivierung nach Zone und Zeitpunkt der letzten erfolgreichen Regelsatzaktualisierung je Anbieter prüfen. IPS-Ereignisse stehen in 7.12. |
+| DNS-Firewall (`dnsbl.cgi`) | Aktivierung und Status der Listen sowie aggregierte Blockierungen prüfen, sofern eine belastbare Quelle vorhanden ist. Benutzerdefinierte Sperr- und Freigabelisten nur bei Bedarf ausgeben. |
+| IP-Adress-Sperrlisten (`ipblocklist.cgi`) | Aktivierung, Aktualisierungszustand und aggregierte Treffer je Liste prüfen. Ereignisse stehen in 7.12. |
+| Standortblockierung (`location-block.cgi`) | Aktivierung und bei Bedarf die konfigurierten Länder oder Gruppen lesend erfassen. |
+| Zugriff auf BLAU (`wireless.cgi`) | Bei Bedarf Aktivierung und Anzahl freigegebener Geräte erfassen. Für eine Geräteliste die Berechtigung vorab festlegen. |
+| iptables (`iptables.cgi`) | Aggregierte Paket- und Bytezähler für die bereits in 7.6 vorgemerkten Kategorien prüfen. Gespeicherte Regeln und wirksame Laufzeitregeln als getrennte Datenquellen behandeln. |
+
+Zuerst den IPS-Regelsatzstatus und die Firewall-Zähler mit der WebUI abgleichen. Schreibende Firewall-Operationen benötigen eine eigene Entscheidung in 7.3 und 7.4.
+
+#### 7.11 API-Kandidaten aus dem Menü IPFire
+
+| WebUI-Seite und Quelle | Stand und Kandidat für API v2 |
+| --- | --- |
+| Pakfire (`pakfire.cgi`) | `updates.status` liefert Core- und Paketupdates, laufende Aktivität und Neustartbedarf. `addons.status` liefert installierte Add-ons mit Version und Dienstzustand. Katalogalter anhand der in Pakfire angezeigten Zeitpunkte für Server-, Core- und Paketlisten ergänzen. Abschlussstatus, Endzeit und Fehlerdetails laufender Aufträge sind in 7.2 erfasst. |
+| Paketverwaltung in Pakfire | Einen lesenden Katalog der verfügbaren Add-ons und Versionen bei Bedarf prüfen. Installation, Entfernen, Katalogaktualisierung und Upgrade gehören zu den Verwaltungsoperationen. Für freigegebene Aktionen Auftragsstatus und Rechte festlegen. |
+
+Die [IPFire-Dokumentation zu Pakfire](https://www.ipfire.org/docs/configuration/ipfire) und der lokale CGI-Stand dienen als Grundlage. Zeitstempel und Auftragsstatus mit dem Ziel-Core-Update abgleichen.
+
+#### 7.12 API-Kandidaten aus dem Menü Protokolle
+
+Die lokalen Kopien unter `Server-Dateien/logs.cgi/` belegen die folgenden Datenquellen. Als Referenz für das Menü dient die [IPFire-Dokumentation zum Menü Protokolle](https://www.ipfire.org/docs/configuration/logs). `logs.cgi/api.cgi` ist laut Dateikopf IPFire API v1, Revision 0.2.1. Das eigene Protokoll des API-Daemons ist in 7.5 beschrieben.
+
+| WebUI-Seite | Im CGI geprüfte Datenquelle | Kandidat für API v2 |
+| --- | --- | --- |
+| Protokollübersicht | `summary.dat` liest Tagesberichte aus `/var/log/logwatch/`. | Vorhandene Tagesberichte als ersten lesenden Umfang prüfen. Frei wählbare Intervallsummen nach Quelle oder Schweregrad gegebenenfalls aus den Einzelereignissen berechnen. |
+| Protokolleinstellungen | `config.dat` verwendet `/var/ipfire/logging/settings`. | Bei Bedarf Aufbewahrung, Detailgrad und Aktivierung der externen Protokollierung lesen. Änderungen sind Verwaltungsoperationen. |
+| Systemprotokoll | `log.dat` verwendet `/var/log/messages` und `/var/log/mail` samt rotierter Dateien. | Begrenzte strukturierte Ereignisse mit Zeitstempel, Quelle und Meldung aus freigegebenen Kategorien prüfen. |
+| Firewall-Protokoll, Ansichten nach IP, Port und Land sowie IP-Adress-Sperrlisten-Protokoll | `firewalllog*.dat`, `ipblocklists.dat` und `showrequestfrom*.dat` verwenden `/var/log/messages` samt rotierter Dateien. | Trefferzahlen je Zeitraum, Kategorie oder Sperrliste priorisieren. Für Übersicht und spätere berechtigte Detailabfragen dieselbe Auswertung und dieselben Filter verwenden. |
+| IPS-Protokoll | `ids.dat` verwendet `/var/log/suricata/fast.log` samt rotierter Dateien. | Trefferzahlen nach Schweregrad oder Kategorie prüfen. Später gefilterte Einzelereignisse mit Zeitstempel und Signaturkennung bewerten. |
+| OpenVPN-Roadwarrior-Verbindungsprotokoll | `ovpnclients.dat` fragt `/var/ipfire/ovpn/clients.db` ab (SQLite). | Historische Verbindungszahlen und Sitzungsdauern prüfen. Die Live-Sitzungsübersicht ist in 7.6 vorgemerkt. |
+| Proxy-Protokoll, Proxy-Berichte und URL-Filter-Protokoll | `proxylog.dat` verwendet Squid-Zugriffsprotokolle, `calamaris.dat` Squid-Protokolle und SARG-Berichte, `urlfilter.dat` SquidGuard-Protokolle. | Aggregierte Zugriffs- und Sperrzahlen zuerst bewerten. Detailansichten mit Clientdaten und besuchten URLs erfordern eine eigene Berechtigung und einen konkreten Anwendungsfall. |
+
+Mit Tagesberichten und aggregierten Firewall- und IPS-Ereignissen beginnen, sofern die verfügbaren Daten dafür ausreichen. Felder und Archivformate bei der Umsetzung auf dem Zielsystem prüfen. Für Detailabfragen freigegebene Quellen, Zeitfenster und Ergebnisgrenzen festlegen. Weiterblättern über Rotation und Archivdateien hinweg prüfen. Passwörter, Tokens und Schlüssel in Ausgaben auslassen.
 
 ### Phase 8 – Künftige Kompatibilität
 

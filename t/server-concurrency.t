@@ -1,3 +1,22 @@
+#############################################################################
+# IPFire API v2 - An API for the IPFire firewall                            #
+# Copyright (C) 2026 FMainz                                                 #
+#                                                                           #
+# SPDX-License-Identifier: GPL-3.0-only                                     #
+#                                                                           #
+# This program is free software: you can redistribute it and/or modify      #
+# it under the terms of the GNU General Public License, version 3,          #
+# as published by the Free Software Foundation.                             #
+#                                                                           #
+# This program is distributed in the hope that it will be useful,           #
+# but WITHOUT ANY WARRANTY; without even the implied warranty of            #
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the              #
+# GNU General Public License for more details.                              #
+#                                                                           #
+# You should have received a copy of the GNU General Public License         #
+# along with this program. If not, see <https://www.gnu.org/licenses/>.     #
+#############################################################################
+
 use strict;
 use warnings;
 
@@ -7,7 +26,7 @@ use IO::Select;
 use IO::Socket::INET;
 use IO::Socket::SSL;
 use JSON::PP;
-use Time::HiRes qw(sleep);
+use Time::HiRes qw(sleep clock_gettime CLOCK_MONOTONIC);
 use IPFire::API::NetworkSettings qw(save_network_settings);
 
 my $checks = 0;
@@ -75,6 +94,8 @@ local %ENV = (%ENV,
     IPFIRE_API_ETHTOOL_FILE => "$tmp/ethtool",
     IPFIRE_API_SMARTCTL_FILE => "$tmp/smartctl",
     IPFIRE_API_SENSORS_FILE => "$tmp/sensors",
+    IPFIRE_API_LOADAVG_FILE => "$tmp/loadavg",
+    IPFIRE_API_MEMINFO_FILE => "$tmp/meminfo",
     IPFIRE_API_DHCP_LEASES_FILE => "$tmp/dhcpd.leases",
 );
 mkdir "$tmp/red" or die "Could not create temporary RED directory: $!";
@@ -143,6 +164,17 @@ write_fixture("$tmp/installed/meta-example", "ProgVersion: 2.1\nRelease: 7\nServ
 write_fixture("$tmp/installed/meta-cli", "ProgVersion: 1.3\nRelease: 3");
 write_fixture("$tmp/installed/meta-apcupsd", "ProgVersion: 3.14.14\nRelease: 1");
 write_fixture("$tmp/system-release", 'IPFire 2.29 (x86_64) - core205');
+write_fixture($ENV{IPFIRE_API_LOADAVG_FILE}, '0.25 1.50 2.75 1/100 1234');
+write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, <<'MEMINFO');
+MemTotal:       8192 kB
+MemAvailable:   4096 kB
+MemFree:        1024 kB
+Buffers:         128 kB
+Cached:         2048 kB
+Shmem:           256 kB
+SwapTotal:      2048 kB
+SwapFree:       1536 kB
+MEMINFO
 write_fixture("$tmp/pakfire.settings", "TREE='testing'");
 write_fixture("$tmp/pakfire/core/mine", '205');
 write_fixture("$tmp/pakfire/lists/core-list.db", q($core_release = '206';));
@@ -265,8 +297,7 @@ close $ethernet or die "Cannot close test settings: $!";
 save_network_settings($ENV{IPFIRE_API_NETWORK_SETTINGS_FILE}, { network_zones => [qw(green orange)] });
 
 sub add_client {
-    my ($name) = @_;
-    open my $cli, '-|', $^X, 'bin/ipfire-api-clients.pl', 'add', $name
+    open my $cli, '-|', $^X, 'bin/ipfire-api-clients.pl', 'add', @_
         or die "Could not start client tool: $!";
     my $token = <$cli> // '';
     close $cli or die "Could not add client";
@@ -277,10 +308,14 @@ sub add_client {
 my $first_token = add_client('first');
 my $second_token = add_client('second');
 my $burst_token = add_client('burst');
+my $probe_token = add_client('probe', 'status');
 my $log_path = "$tmp/daemon.log";
+my $stderr_path = "$tmp/daemon.stderr";
+$ENV{IPFIRE_API_LOG_FILE} = $log_path;
+$ENV{IPFIRE_API_LOG_LEVEL} = 'INFO';
 my $daemon_pid = open(my $daemon, '-|') // die "Could not fork daemon: $!";
 if (!$daemon_pid) {
-    open STDERR, '>', $log_path or die "Could not open daemon log: $!";
+    open STDERR, '>', $stderr_path or die "Could not open daemon stderr: $!";
     exec $^X, 'bin/ipfire-api-daemon.pl' or die "Could not start daemon: $!";
 }
 END {
@@ -294,10 +329,31 @@ END {
 local $SIG{ALRM} = sub { die "Concurrency test timed out\n" };
 alarm 60;
 
-my $startup = <$daemon> // '';
+sub read_log_file {
+    my ($path) = @_;
+    open my $file, '<', $path or return '';
+    return do { local $/; <$file> } // '';
+}
+
+my $log_offset = 0;
+sub next_daemon_message {
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + 5;
+    do {
+        my $entries = read_log_file($log_path);
+        while (substr($entries, $log_offset) =~ /\A([^\n]*\n)/) {
+            my $line = $1;
+            $log_offset += length($line);
+            return $1 if $line =~ /\[INFO\] \[PID $daemon_pid\] (IPFire API v2 .*\n)\z/;
+        }
+        sleep 0.02;
+    } while (clock_gettime(CLOCK_MONOTONIC) < $deadline);
+    die "Timed out waiting for daemon log message: " . read_log_file($stderr_path) . "\n";
+}
+
+my $startup = next_daemon_message();
 my ($port) = $startup =~ /listening on 127\.0\.0\.1:(\d+)/;
 die "Daemon did not announce a port: $startup\n" unless $port;
-my $orange_startup = <$daemon> // '';
+my $orange_startup = next_daemon_message();
 check($orange_startup eq "IPFire API v2 listening on 127.0.0.2:$port\n", 'both zones listen on the same port');
 
 sub connect_tls {
@@ -434,6 +490,25 @@ check(defined($bytes_read) && $bytes_read == 0, 'timed-out connection closes');
 print {$second} api_request('after-timeout') or die "Could not send another request";
 check_pong($second, 'after-timeout');
 
+my $archived_log = "$log_path.1";
+rename $log_path, $archived_log or die "Could not rotate daemon log: $!";
+symlink $archived_log, $log_path or die "Could not simulate an unusable log target: $!";
+kill 'HUP', $daemon_pid or die "Could not signal daemon: $!";
+my $reopen_deadline = clock_gettime(CLOCK_MONOTONIC) + 5;
+while (read_log_file($archived_log) !~ /continuing with the previous log/
+    && clock_gettime(CLOCK_MONOTONIC) < $reopen_deadline) {
+    sleep 0.02;
+}
+check(read_log_file($archived_log) =~ /continuing with the previous log/,
+    'a failed reopen is logged through the previous file handle');
+unlink $log_path or die "Could not remove unusable log target: $!";
+write_fixture($log_path, '');
+$log_offset = 0;
+kill 'HUP', $daemon_pid or die "Could not signal daemon: $!";
+check(next_daemon_message() eq "IPFire API v2 log reopened\n", 'SIGHUP switches to the new log file');
+print {$second} api_request('after-log-rotation') or die "Could not use the open WebSocket after log rotation";
+check_pong($second, 'after-log-rotation');
+
 print {$first} api_request('info', 'system.info') or die "Could not query system information";
 my $info = read_response($first, 'info');
 check(($info->{id} // '') eq 'info' && length($info->{result}{hostname} // ''),
@@ -465,6 +540,17 @@ check(($system->{cpu}{idle} // -1) >= 0 && $system->{cpu}{total} >= $system->{cp
     && ($system->{disk}{root}{total} // 0) > 0 && defined($system->{disk}{root}{use_percent})
     && exists($system->{disk}{sda}),
     'system.info reports cumulative CPU counters and byte counts for memory and the root filesystem');
+check($json->encode($system->{load_average}) eq $json->encode({ '1m' => 0.25, '5m' => 1.5, '15m' => 2.75 })
+    && $json->encode($event->{data}{load_average}) eq $json->encode($system->{load_average}),
+    'system.info reports numeric load averages in requests and events');
+my $expected_memory = {
+    total => 8192 * 1024, available => 4096 * 1024, free => 1024 * 1024,
+    buffers => 128 * 1024, cached => 2048 * 1024, shared => 256 * 1024,
+    swap_total => 2048 * 1024, swap_free => 1536 * 1024, swap_used => 512 * 1024,
+};
+check($json->encode($system->{memory}) eq $json->encode($expected_memory)
+    && $json->encode($event->{data}{memory}) eq $json->encode($expected_memory),
+    'system.info reports shared memory and swap byte counts in requests and events');
 
 print {$first} api_request('interfaces', 'network.interfaces') or die "Could not query network interfaces";
 my $network = read_response($first, 'network interfaces');
@@ -856,6 +942,37 @@ sleep 0.6;
 print {$burst_orange} api_request('after-refill') or die "Could not retry after refill";
 check_pong($burst_orange, 'after-refill');
 
+my $status_client = connect_websocket($probe_token, api_request('status-ping'));
+check_pong($status_client, 'status-ping');
+print {$status_client} api_request('status-read-denied', 'red.traffic') or die "Could not check status permissions";
+check((read_response($status_client, 'status read denial')->{error}{code} // '') eq 'access_denied',
+    'status cannot read RED traffic');
+print {$status_client} api_request('status-subscribe-denied', 'events.subscribe', $traffic_topic)
+    or die "Could not check status subscription permissions";
+check((read_response($status_client, 'status subscription denial')->{error}{code} // '') eq 'access_denied',
+    'status cannot subscribe to RED traffic');
+print {$status_client} api_request('status-wildcard', 'events.subscribe', $all_topics)
+    or die "Could not subscribe to status events";
+check(read_response($status_client, 'status wildcard')->{result}{subscribed}, 'status can subscribe using a wildcard');
+check((read_response($status_client, 'status event')->{event} // '') eq 'system.info',
+    'status wildcard starts with the only permitted event');
+check(!$status_client->pending() && !IO::Select->new($status_client)->can_read(0.2),
+    'status wildcard does not emit other initial events');
+
+system($^X, 'bin/ipfire-api-clients.pl', 'set-permissions', 'probe', 'status.read', 'monitoring.read') == 0
+    or die "Could not promote the status client";
+print {$status_client} api_request('promoted-subscription', 'events.subscribe', $traffic_topic)
+    or die "Could not subscribe after role change";
+check(read_response($status_client, 'promoted subscription')->{result}{subscribed},
+    'an open connection can subscribe after promotion');
+check((read_response($status_client, 'permitted traffic event')->{event} // '') eq 'red.traffic',
+    'the promoted client receives a RED traffic event');
+system($^X, 'bin/ipfire-api-clients.pl', 'set-permissions', 'probe', 'status.read') == 0
+    or die "Could not reduce the monitoring permissions";
+check(!$status_client->pending() && !IO::Select->new($status_client)->can_read(5.2),
+    'reducing permissions removes a disallowed subscription on an open connection');
+$status_client->close();
+
 system($^X, 'bin/ipfire-api-clients.pl', 'revoke', 'first') == 0 or die "Could not revoke first client";
 print {$first} api_request('revoked', 'system.info') or die "Could not check revoked client";
 my $denied = read_response($first, 'revoked');
@@ -867,8 +984,8 @@ print {$second} api_request('still-authorized') or die "Could not check second c
 check_pong($second, 'still-authorized');
 
 save_network_settings($ENV{IPFIRE_API_NETWORK_SETTINGS_FILE}, { network_zones => ['green'] });
-check((<$daemon> // '') eq "IPFire API v2 network settings applied\n", 'daemon reloads saved zones without a restart');
-check((<$daemon> // '') eq "IPFire API v2 listening on 127.0.0.1:$port\n", 'GREEN keeps its address and port');
+check(next_daemon_message() eq "IPFire API v2 network settings applied\n", 'daemon reloads saved zones without a restart');
+check(next_daemon_message() eq "IPFire API v2 listening on 127.0.0.1:$port\n", 'GREEN keeps its address and port');
 check(!$orange->sysread(my $orange_tail, 1), 'the removed zone connection is closed');
 
 my $occupied = IO::Socket::INET->new(
@@ -882,14 +999,21 @@ my $green = connect_websocket($second_token, api_request('green-after-failed-rel
 check_pong($green, 'green-after-failed-reload');
 $occupied->close();
 
-check((<$daemon> // '') eq "IPFire API v2 network settings applied\n", 'daemon retries the new zone after a bind failure');
-check((<$daemon> // '') eq "IPFire API v2 listening on 127.0.0.1:$port\n", 'GREEN still listens after adding ORANGE');
-check((<$daemon> // '') eq "IPFire API v2 listening on 127.0.0.2:$port\n", 'ORANGE is active again on the same port');
+check(next_daemon_message() eq "IPFire API v2 network settings applied\n", 'daemon retries the new zone after a bind failure');
+check(next_daemon_message() eq "IPFire API v2 listening on 127.0.0.1:$port\n", 'GREEN still listens after adding ORANGE');
+check(next_daemon_message() eq "IPFire API v2 listening on 127.0.0.2:$port\n", 'ORANGE is active again on the same port');
+
+my $closing = connect_websocket($second_token);
+my $closing_port = $closing->sockport();
+print {$closing} pack('CCa4', 0x88, 0x80, 'mask') or die "Could not send close frame";
+check(read_bytes($closing, 2) eq pack('CC', 0x88, 0), 'the daemon acknowledges a normal WebSocket close');
+$closing->close();
+
 my $reloaded = connect_websocket($second_token, api_request('orange-after-reload'), '127.0.0.2');
 check_pong($reloaded, 'orange-after-reload');
 
 kill 'TERM', $daemon_pid or die "Could not signal daemon: $!";
-my $shutdown = <$daemon> // '';
+my $shutdown = next_daemon_message();
 check($shutdown eq "IPFire API v2 stopped\n", 'daemon reports an orderly shutdown');
 my $closed = close $daemon;
 $daemon_pid = undef;
@@ -901,10 +1025,18 @@ my $rebound = IO::Socket::INET->new(
 );
 check(defined $rebound, 'the listening port can be reused');
 
-open my $log_file, '<', $log_path or die "Could not read daemon log: $!";
-my $log = do { local $/; <$log_file> } // '';
-check($log =~ /TLS handshake failed: timed out/, 'handshake timeout remains visible in the log');
-my @credentials = ($first_token, $second_token, $burst_token, $invalid_credential);
+my $archive = read_log_file($archived_log);
+check($archive =~ /TLS handshake failed: timed out/, 'handshake timeout remains visible in the archived log');
+check($archive !~ /log reopened|API v2 stopped/, 'later log entries are written only to the new file');
+my $log = $archive . read_log_file($log_path) . read_log_file($stderr_path);
+my @connected = $log =~ /\[INFO\] [^\n]*WebSocket client connected: client=second peer=127\.0\.0\.1:$closing_port$/mg;
+my @disconnected = $log =~ /\[INFO\] [^\n]*WebSocket client disconnected: client=second peer=127\.0\.0\.1:$closing_port reason=connection ended$/mg;
+check(@connected == 1 && @disconnected == 1, 'a successful connection and normal close are each logged once');
+check($log =~ /\[WARN\] [^\n]*TCP connection rejected: peer=127\.0\.0\.2:[0-9]+ listener=127\.0\.0\.1 reason=network policy/,
+    'a network-policy rejection is logged before TLS');
+my @auth_rejections = $log =~ /\[WARN\] [^\n]*WebSocket upgrade rejected: peer=127\.0\.0\.1:[0-9]+ status=401 reason=authentication failed/g;
+check(@auth_rejections == 3, 'missing, invalid and revoked credentials are logged as authentication failures');
+my @credentials = ($first_token, $second_token, $burst_token, $probe_token, $invalid_credential);
 my @sensitive = (@credentials, map { sha256_hex($_) } @credentials);
 check(!grep({ index($log, $_) >= 0 } @sensitive), 'daemon logs contain no test tokens or token digests');
 
