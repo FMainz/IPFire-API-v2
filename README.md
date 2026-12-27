@@ -60,7 +60,7 @@ In the IPFire web interface, open **Services → IPFire API v2**, save the allow
 
 The [Java client](https://raw.githubusercontent.com/FMainz/IPFire-API-v2/main/examples/java/ipfire-events.jar) is a separate download for your computer. The IPFire archive contains the files and instructions needed on IPFire.
 
-Run `java -jar ipfire-events.jar` with Java 11 or later. Enter the hostname from your IPFire certificate and paste the token. The defaults are protocol `wss` and port `8444`. You can also paste a full address such as `wss://ipfire.local:8444/` into the host field. For a self-signed certificate, select a trusted copy of the public certificate. The client displays JSON events after connecting.
+Run `java -jar ipfire-events.jar` with Java 11 or later. Enter the hostname from your IPFire certificate and paste the token. The defaults are protocol `wss` and port `8444`. You can also paste a full address such as `wss://ipfire.local:8444/` into the host field. For a self-signed certificate, select a trusted copy of the public certificate. The client displays JSON events after connecting. Select multiple event checkboxes to filter the display, or select **Alle verfügbaren** to show everything.
 
 ## Daemon logging and rotation
 

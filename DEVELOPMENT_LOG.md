@@ -475,9 +475,9 @@ The parameterless methods `services.status` and `addons.status` require the
 snapshot and updates when the data changes.
 
 `services.status` returns the v1 system service names in `services`, with
-boolean values for running and stopped. `addons.status` returns installed
+boolean values for running and stopped. A separate `rss_bytes` map uses the same service names and reports the sum of `VmRSS` in bytes for matching running processes. Stopped services report zero; unavailable or incomplete measurements are `null`. The sum is RSS, not unique physical memory. `addons.status` returns installed
 Pakfire add-ons by package name in `addons`, with `version`, `release`,
-an overall `running` flag and a `services` map. An add-on is running if
+an overall `running` flag and a `services` map. Per-service `rss_bytes` and `autostart` maps use the same service names. RSS is calculated from explicit process IDs reported by the read-only `addonctrl status` command, as in the Core 207 WebGUI; no PID means unavailable RSS for a running service. `addonctrl boot-status` reports autostart separately (`true`/`false`/`null`). An add-on is running if
 any of its services is running. Packages without services have
 `running: null`. Unavailable states are `null`. The daemon samples the
 add-ons in the background about once a minute. `addons` is `null` until
@@ -637,8 +637,9 @@ select a certificate with a different extension.
 
 The graphical and command-line clients subscribe to all monitoring events,
 including new events offered by the server. **Alle verfügbaren** shows every
-incoming message. **System**, **RED-Status**, **Verkehr**, and **Netzwerk** filter incoming
-events in the graphical display. You can change the filter while connected.
+incoming message. The individual event checkboxes can be combined to filter incoming
+events in the graphical display. Selecting **Alle verfügbaren** clears the individual filters.
+You can change the filters while connected; the wildcard subscription stays active.
 The wildcard subscription requires an updated API v2 daemon.
 
 If the connection drops after a successful connection, the graphical client
@@ -843,7 +844,7 @@ The review of IPFire Core Update 206 identified these additions. Agree on the da
 | Home page | Expose the WAN gateway in `red.status` and IPv4 addresses with prefix lengths for the local zones. Compare the gateway with the PPPoE default route. Review zone-level status and transparent proxy mode when examining the proxy page. |
 | CPU and load | 1-, 5- and 15-minute load averages implemented and verified on Core Update 207 (live WebSocket event; values consistent with the telemetry chart at a different sampling time). Individual CPU time counters and frequency per logical CPU in MHz implemented and verified on Core Update 207: all four logical CPU frequencies returned; individual counters reproduce the legacy `total` and `idle`. The local test suite passed all 304 tests. |
 | Memory | Shared memory and swap totals, free space and usage in bytes implemented and verified in a live WebSocket event on Core Update 207; swap usage matched the telemetry chart at 48 KiB. Total RAM, cache and buffers were consistent. Compare how the WebGUI calculates used RAM and its percentage before adding corresponding fields. |
-| Services | Add resident memory (RSS) in bytes for system and add-on services, with process attribution checked against the WebGUI. Report add-on autostart separately from running status. |
+| Services | RSS in bytes for system and add-on services and add-on autostart implemented using the Core 207 WebGUI process sources (`VmRSS`, `addonctrl status` and `boot-status`). Existing boolean service structures remain compatible. Verified on Core 207 (2026-12-27): running services return positive RSS, stopped services return zero, and Transmission reports RSS and enabled autostart. |
 | Disks and filesystems | Add space and inode usage by mount point first. Then extend read and write counters to additional disks and partitions and assess active/standby status without waking disks. See 7.2 for missing SMART fields. |
 | MD RAID status | Evaluate optional read-only Linux software RAID monitoring. Report array name, RAID level, health and rebuild or resync progress where available. Distinguish an empty array inventory from an unavailable status source. |
 | Network diagnostics | Prioritize the current Conntrack entry count and limit. Check the existing gateway latency source and the firewall counter categories and units. Consider emitting route flags such as `linkdown`. |

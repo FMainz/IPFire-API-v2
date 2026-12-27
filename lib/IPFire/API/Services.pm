@@ -54,30 +54,74 @@ sub _running_process {
     return defined($state) && $state !~ /[ZX]/ ? $name : undef;
 }
 
+sub _process_matches {
+    my ($actual, $expected) = @_;
+    return defined($actual) && (!defined($expected) || $actual eq $expected
+        || ($expected eq 'suricata' && $actual eq 'Suricata-Main'));
+}
+
+sub _rss_bytes {
+    my ($proc, $expected, @pids) = @_;
+    my $total = 0;
+    my %seen;
+    for my $pid (@pids) {
+        return undef unless defined($pid) && $pid =~ /\A[1-9][0-9]*\z/;
+        next if $seen{$pid}++;
+        my $name = _running_process($proc, $pid);
+        return undef unless _process_matches($name, $expected);
+        return undef unless open my $status, '<', "$proc/$pid/status";
+        my ($actual, $rss);
+        while (my $line = <$status>) {
+            $actual = $1 if $line =~ /\AName:\s*(.*?)\s*\z/;
+            if ($line =~ /\AVmRSS:\s+([0-9]+)\s+kB\s*\z/) {
+                $rss = 0 + $1;
+                last;
+            }
+        }
+        # Do not silently report a partial total if a process goes away, a PID is
+        # reused or its resident memory is unavailable during the sample.
+        return undef unless defined($actual) && $actual eq $name && defined($rss);
+        $total += $rss * 1024;
+    }
+    return $total;
+}
+
 sub services_status {
     my $proc = $ENV{IPFIRE_API_PROC_DIRECTORY} // '/proc';
     my $run = $ENV{IPFIRE_API_PID_DIRECTORY} // '/var/run';
-    return { services => undef } unless opendir(my $dir, $proc);
+    return { services => undef, rss_bytes => undef } unless opendir(my $dir, $proc);
     my %running;
+    my %wanted = map { $_ => 1 } values %process_names;
     while (defined(my $pid = readdir $dir)) {
-        next unless $pid =~ /\A[0-9]+\z/;
+        next unless $pid =~ /\A[1-9][0-9]*\z/;
         my $name = _running_process($proc, $pid);
-        $running{$name} = 1 if defined $name;
+        push @{$running{$name}}, $pid if defined($name) && $wanted{$name};
     }
-    my %services = map { $_ => $running{$process_names{$_}} ? JSON::PP::true : JSON::PP::false }
-        keys %process_names;
+    closedir $dir;
+    my (%services, %rss);
+    for my $service (keys %process_names) {
+        my $expected = $process_names{$service};
+        my @pids = @{$running{$expected} // []};
+        $services{$service} = @pids ? JSON::PP::true : JSON::PP::false;
+        $rss{$service} = _rss_bytes($proc, $expected, @pids);
+    }
     for my $service (keys %pidfiles) {
         my ($path, $expected) = @{$pidfiles{$service}};
         if (open my $file, '<', "$run/$path") {
-            my $running = grep {
-                /\A\s*([1-9][0-9]*)\s*\z/ && (_running_process($proc, $1) // '') eq $expected
-            } <$file>;
-            $services{$service} = $running ? JSON::PP::true : JSON::PP::false;
+            my @pids;
+            while (my $line = <$file>) {
+                my ($pid) = $line =~ /\A\s*([1-9][0-9]*)\s*\z/;
+                push @pids, $pid if defined($pid) && _process_matches(_running_process($proc, $pid), $expected);
+            }
+            $services{$service} = @pids ? JSON::PP::true : JSON::PP::false;
+            $rss{$service} = _rss_bytes($proc, $expected, @pids);
         } else {
-            $services{$service} = $! == ENOENT ? JSON::PP::false : undef;
+            my $missing = $! == ENOENT;
+            $services{$service} = $missing ? JSON::PP::false : undef;
+            $rss{$service} = $missing ? 0 : undef;
         }
     }
-    return { services => \%services };
+    return { services => \%services, rss_bytes => \%rss };
 }
 
 sub addons_status { return { addons => $addons }; }
@@ -86,13 +130,16 @@ sub _addon_sample {
     my $installed = installed_packages();
     return undef unless defined $installed;
     my %installed_addons;
+    my $proc = $ENV{IPFIRE_API_PROC_DIRECTORY} // '/proc';
     for my $package (sort keys %$installed) {
         my $metadata = $installed->{$package};
         next unless defined $metadata;
-        my %services;
+        my (%services, %rss, %autostart);
         for my $service (split ' ', $metadata->{Services} // '') {
             next unless $service =~ /\A[A-Za-z0-9][A-Za-z0-9_.+-]*\z/;
-            $services{$service} = _addon_service($package, $service) unless exists $services{$service};
+            next if exists $services{$service};
+            ($services{$service}, $rss{$service}) = _addon_status_metrics(_addon_control_output($package, 'status', $service), $proc);
+            $autostart{$service} = _addon_boot_status(_addon_control_output($package, 'boot-status', $service));
         }
         my $running = grep { $_ } values %services;
         my $unknown = !keys(%services) || grep { !defined($_) } values %services;
@@ -101,6 +148,8 @@ sub _addon_sample {
             version => $metadata->{ProgVersion},
             release => defined($release) && $release =~ /\A[0-9]+\z/ ? 0 + $release : undef,
             services => \%services,
+            rss_bytes => \%rss,
+            autostart => \%autostart,
             running => $running ? JSON::PP::true : $unknown ? undef : JSON::PP::false,
         };
     }
@@ -110,18 +159,47 @@ sub _addon_sample {
     return \%installed_addons;
 }
 
-sub _addon_service {
-    my ($package, $service) = @_;
+sub _addon_control_output {
+    my ($package, $action, $service) = @_;
+    # Only the two read-only actions used by the IPFire WebGUI are permitted.
+    return undef unless $action eq 'status' || $action eq 'boot-status';
+    return undef unless $package =~ /\A[A-Za-z0-9][A-Za-z0-9_.+-]*\z/
+        && $service =~ /\A[A-Za-z0-9][A-Za-z0-9_.+-]*\z/;
     my $control = $ENV{IPFIRE_API_ADDONCTRL_FILE} // '/usr/local/bin/addonctrl';
     return undef unless -x $control && -x '/usr/bin/timeout';
     return undef unless open my $output, '-|', '/usr/bin/timeout', '-k', '1', '2',
-        $control, $package, 'status', $service;
+        $control, $package, $action, $service;
     my $size = read($output, my $status, 8193);
-    close $output;
+    close $output; # Stopped services can have a nonzero exit status.
     return undef unless $size && $size <= 8192;
-    return JSON::PP::false if $status =~ /\bis not running\b/i;
-    return JSON::PP::true if $status =~ /\bis running\b/i;
-    return undef;
+    $status =~ s/\e\[[0-?]*[ -\/]*[@-~]//g; # Strip terminal formatting, not PID digits.
+    return $status;
+}
+
+sub _addon_status_metrics {
+    my ($status, $proc) = @_;
+    return (undef, undef) unless defined $status;
+    return (JSON::PP::false, 0) if $status =~ /\bis not running\b/i;
+    return (undef, undef) unless $status =~ /\bis running\b/i;
+    my @pids;
+    for my $line (split /\n/, $status) {
+        next unless $line =~ /\bis running\b/i;
+        # Do not mistake unrelated numbers (ports, versions, timestamps) for
+        # PIDs. IPFire statusproc reports "is running with Process ID(s) 123.".
+        my ($ids) = $line =~ /\bis running(?:\s+with)?\s+(?:Process\s+ID(?:\(s\)|s)?|PID(?:\(s\)|s)?)\s*[:=]?\s*([1-9][0-9]*(?:[ \t]+[1-9][0-9]*)*)[ \t]*\.?\s*\z/i;
+        return (JSON::PP::true, undef) unless defined $ids;
+        push @pids, split ' ', $ids;
+    }
+    return (JSON::PP::true, @pids ? _rss_bytes($proc, undef, @pids) : undef);
+}
+
+sub _addon_boot_status {
+    my ($status) = @_;
+    return undef unless defined $status;
+    my $enabled = $status =~ /\benabled on boot\b/i;
+    my $disabled = $status =~ /\bdisabled on boot\b/i;
+    return undef if $enabled == $disabled;
+    return $enabled ? JSON::PP::true : JSON::PP::false;
 }
 
 sub _apcupsd {

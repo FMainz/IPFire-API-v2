@@ -44,7 +44,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import javax.net.ssl.SSLException;
 import javax.swing.BorderFactory;
-import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -53,7 +52,7 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
-import javax.swing.JRadioButton;
+import javax.swing.JCheckBox;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
@@ -96,16 +95,16 @@ final class IPFireEventsWindow extends JPanel {
     private final SimpleAttributeSet logParagraph = new SimpleAttributeSet();
     private final SimpleAttributeSet logFirstParagraph = new SimpleAttributeSet();
     private final Deque<Integer> logEntryLengths = new ArrayDeque<>();
-    private final JRadioButton allTopics = new JRadioButton("Alle verfügbaren", true);
-    private final JRadioButton systemTopic = new JRadioButton("System");
-    private final JRadioButton redTopic = new JRadioButton("RED-Status");
-    private final JRadioButton trafficTopic = new JRadioButton("Verkehr");
-    private final JRadioButton networkTopic = new JRadioButton("Netzwerk");
-    private final JRadioButton dhcpTopic = new JRadioButton("DHCP");
-    private final JRadioButton servicesTopic = new JRadioButton("Dienste");
-    private final JRadioButton addonsTopic = new JRadioButton("Add-ons");
-    private final JRadioButton updatesTopic = new JRadioButton("Updates");
-    private final JRadioButton diagnosticsTopic = new JRadioButton("Zertifikate, Backups");
+    private final JCheckBox allTopics = new JCheckBox("Alle verfügbaren", true);
+    private final JCheckBox systemTopic = new JCheckBox("System");
+    private final JCheckBox redTopic = new JCheckBox("RED-Status");
+    private final JCheckBox trafficTopic = new JCheckBox("Verkehr");
+    private final JCheckBox networkTopic = new JCheckBox("Netzwerk");
+    private final JCheckBox dhcpTopic = new JCheckBox("DHCP");
+    private final JCheckBox servicesTopic = new JCheckBox("Dienste");
+    private final JCheckBox addonsTopic = new JCheckBox("Add-ons");
+    private final JCheckBox updatesTopic = new JCheckBox("Updates");
+    private final JCheckBox diagnosticsTopic = new JCheckBox("Zertifikate, Backups");
     private transient WebSocket socket;
     private transient IPFireEvents.EventListener connectedListener;
     private transient Session session;
@@ -225,13 +224,35 @@ final class IPFireEventsWindow extends JPanel {
     }
 
     private JScrollPane createTopicSelector(int outputWidth) {
-        JPanel topics = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
-        topics.add(new JLabel("Abonnieren:"));
-        ButtonGroup selection = new ButtonGroup();
-        for (JRadioButton option : new JRadioButton[] {allTopics, systemTopic, redTopic, trafficTopic,
-                networkTopic, dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic}) {
-            selection.add(option);
-            topics.add(option);
+        JPanel topics = new JPanel(new GridBagLayout());
+        topics.setBorder(BorderFactory.createTitledBorder("Ereignisse anzeigen"));
+        JCheckBox[] individualTopics = {systemTopic, redTopic, trafficTopic, networkTopic,
+            dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic};
+        JCheckBox[] options = {allTopics, systemTopic, redTopic, trafficTopic, networkTopic,
+            dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic};
+        for (int i = 0; i < options.length; i++) {
+            GridBagConstraints position = new GridBagConstraints();
+            position.gridx = i % 5;
+            position.gridy = i / 5;
+            position.anchor = GridBagConstraints.LINE_START;
+            position.weightx = 1;
+            topics.add(options[i], position);
+        }
+        // The wildcard also includes future events not yet listed in the GUI.
+        allTopics.setToolTipText("Alle Ereignisse anzeigen (auch neue, unbekannte Ereignisse)");
+        allTopics.addActionListener(event -> {
+            if (allTopics.isSelected()) {
+                for (JCheckBox option : individualTopics) {
+                    option.setSelected(false);
+                }
+            }
+        });
+        for (JCheckBox option : individualTopics) {
+            option.addActionListener(event -> {
+                if (option.isSelected()) {
+                    allTopics.setSelected(false);
+                }
+            });
         }
         systemTopic.setToolTipText("system.info");
         redTopic.setToolTipText("red.status");
@@ -346,7 +367,7 @@ final class IPFireEventsWindow extends JPanel {
         return endpoint.getRawPath() + (query == null ? "" : "?" + query);
     }
 
-    private boolean showsMessage(String message) {
+    boolean showsMessage(String message) {
         if (allTopics.isSelected()) {
             return true;
         }

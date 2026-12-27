@@ -149,12 +149,18 @@ printf '%s\n' 'UPSNAME  : lab' 'MODEL    : test UPS' 'STATUS   : ONLINE' \
 APC
 chmod 0700, "$tmp/ip", "$tmp/apcaccess" or die "Could not enable diagnostics fixtures: $!";
 mkdir "$tmp/proc" or die "Could not create temporary process directory: $!";
-for my $dir (qw(proc/41 proc/42 proc/43 run dns installed pakfire pakfire/core pakfire/lists)) {
+for my $dir (qw(proc/41 proc/42 proc/43 proc/44 proc/45 run dns installed pakfire pakfire/core pakfire/lists)) {
     mkdir "$tmp/$dir" or die "Could not create temporary directory $dir: $!";
 }
 write_fixture("$tmp/proc/41/stat", '41 (dhcpd) S 1');
+write_fixture("$tmp/proc/41/status", "Name:\tdhcpd\nVmRSS:\t2048 kB");
 write_fixture("$tmp/proc/42/stat", '42 (sshd) Z 1');
 write_fixture("$tmp/proc/43/stat", '43 (openvpn) S 1');
+write_fixture("$tmp/proc/43/status", "Name:\topenvpn\nVmRSS:\t4096 kB");
+write_fixture("$tmp/proc/44/stat", '44 (front) S 1');
+write_fixture("$tmp/proc/44/status", "Name:\tfront\nVmRSS:\t100 kB");
+write_fixture("$tmp/proc/45/stat", '45 (front) S 1');
+write_fixture("$tmp/proc/45/status", "Name:\tfront\nVmRSS:\t150 kB");
 write_fixture("$tmp/run/openvpn-rw.pid", '43');
 write_fixture("$tmp/run/suricata.pid", '41');
 write_fixture("$tmp/run/dns1", '192.0.2.53');
@@ -195,11 +201,13 @@ uninstalled;3.0;9;
 CATALOG
 write_fixture($ENV{IPFIRE_API_ADDONCTRL_FILE}, <<'ADDONCTRL');
 #!/bin/sh
-[ "$1 $2" = "example status" ] || exit 90
-case "$3" in
-    front) printf '%s\n' 'front is running' ;;
-    back) printf '%s\n' 'back is not running'; exit 3 ;;
-    missing) exit 4 ;;
+[ "$1" = "example" ] || exit 90
+case "$2 $3" in
+    'status front') printf '\033[32m%s\033[0m\n' 'front is running with Process ID(s) 44 45.' ;;
+    'status back') printf '%s\n' 'back is not running'; exit 3 ;;
+    'boot-status front') printf '%s\n' 'front enabled on boot' ;;
+    'boot-status back') printf '%s\n' 'back disabled on boot' ;;
+    'status missing'|'boot-status missing') exit 4 ;;
     *) exit 91 ;;
 esac
 ADDONCTRL
@@ -818,16 +826,22 @@ check(@{$backups->{system}} == 1 && $backups->{system}[0]{filename} eq 'system.i
 my $services = $wildcard_events{'services.status'}{services};
 check($services->{dhcp} && !$services->{ssh} && $services->{ovpn_roadwarrior} && !$services->{ips},
     'system services use process state and matching PID files');
+my $service_rss = $wildcard_events{'services.status'}{rss_bytes};
+check($service_rss->{dhcp} == 2048 * 1024 && $service_rss->{ovpn_roadwarrior} == 4096 * 1024
+    && $service_rss->{ssh} == 0 && $service_rss->{ips} == 0,
+    'system services report resident bytes without changing running flags');
 my $expected_addons = { addons => {
     example => { version => '2.1', release => 7, running => JSON::PP::true,
-        services => { front => JSON::PP::true, back => JSON::PP::false, missing => undef } },
-    cli => { version => '1.3', release => 3, running => undef, services => {} },
-    apcupsd => { version => '3.14.14', release => 1, running => undef, services => {},
+        services => { front => JSON::PP::true, back => JSON::PP::false, missing => undef },
+        rss_bytes => { front => 250 * 1024, back => 0, missing => undef },
+        autostart => { front => JSON::PP::true, back => JSON::PP::false, missing => undef } },
+    cli => { version => '1.3', release => 3, running => undef, services => {}, rss_bytes => {}, autostart => {} },
+    apcupsd => { version => '3.14.14', release => 1, running => undef, services => {}, rss_bytes => {}, autostart => {},
         ups => { status => 'ONLINE', ups_name => 'lab', model => 'test UPS',
             battery_charge_percent => 100, runtime_minutes => 14.5, load_percent => 23 } },
 } };
 check($json->encode($wildcard_events{'addons.status'}) eq $json->encode($expected_addons),
-    'add-on events report packages, versions, service states and UPS readings on apcupsd');
+    'add-on events report packages, versions, service states, RSS, autostart and UPS readings');
 my $updates = $wildcard_events{'updates.status'};
 my $core = { version => '2.29', installed_release => 205, available_release => 206 };
 check($updates->{pakfire_version} =~ /\A2\.29\.1-/ && $json->encode($updates->{core}) eq $json->encode($core)
