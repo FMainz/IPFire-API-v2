@@ -29,7 +29,7 @@ use POSIX qw(WNOHANG);
 use Socket qw(AF_INET inet_pton inet_ntop);
 use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
 
-our @EXPORT_OK = qw(red_status poll_red_hostname stop_red_hostname);
+our @EXPORT_OK = qw(red_status red_gateway_context poll_red_hostname stop_red_hostname);
 
 my $lookup;
 my $lookup_ip;
@@ -53,9 +53,7 @@ sub red_status {
         $address = undef unless defined($address) && defined inet_pton(AF_INET, $address);
     }
 
-    my $wan_device = @active ? _read_line("$directory/iface") : undef;
-    $wan_device = undef unless defined($wan_device) && $wan_device =~ /\A[A-Za-z0-9_.:-]+\z/
-        && $wan_device !~ /\A\.{1,2}\z/;
+    my $gateway = _gateway_context($directory, $since);
     return {
         status => $status,
         connected_since => $since,
@@ -63,9 +61,28 @@ sub red_status {
         duration_text => _duration_text($duration),
         profile => _ppp_profile(),
         external_ip => $address,
-        wan_device => $wan_device,
-        gateway_ip => defined($wan_device) ? _gateway_ip($wan_device, $directory) : undef,
+        wan_device => $gateway->{wan_device},
+        gateway_ip => $gateway->{gateway_ip},
         external_hostname => defined($address) ? _external_hostname($address) : undef,
+    };
+}
+
+# Also used by background diagnostics without triggering a reverse DNS lookup.
+sub red_gateway_context {
+    my $directory = $ENV{IPFIRE_API_RED_DIRECTORY} // '/var/ipfire/red';
+    my @active = stat "$directory/active";
+    return _gateway_context($directory, $active[9]);
+}
+
+sub _gateway_context {
+    my ($directory, $since) = @_;
+    my $device = defined($since) ? _read_line("$directory/iface") : undef;
+    $device = undef unless defined($device) && $device =~ /\A[A-Za-z0-9_.:-]+\z/
+        && $device !~ /\A\.{1,2}\z/;
+    return {
+        connected_since => $since,
+        wan_device => $device,
+        gateway_ip => defined($device) ? _gateway_ip($device, $directory) : undef,
     };
 }
 

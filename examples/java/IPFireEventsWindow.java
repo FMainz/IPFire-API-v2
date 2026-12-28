@@ -257,7 +257,7 @@ final class IPFireEventsWindow extends JPanel {
         systemTopic.setToolTipText("system.info");
         redTopic.setToolTipText("red.status");
         trafficTopic.setToolTipText("network.traffic, red.traffic");
-        networkTopic.setToolTipText("network.interfaces, network.dns, network.hosts, network.vlans, network.neighbors, network.routes, network.conntrack");
+        networkTopic.setToolTipText("network.interfaces, network.dns, network.hosts, network.vlans, network.neighbors, network.routes, network.conntrack, network.gateway_latency");
         dhcpTopic.setToolTipText("dhcp.leases");
         servicesTopic.setToolTipText("services.status");
         addonsTopic.setToolTipText("addons.status");
@@ -378,7 +378,7 @@ final class IPFireEventsWindow extends JPanel {
             || (networkTopic.isSelected() && (event.equals("network.interfaces")
                 || event.equals("network.dns") || event.equals("network.hosts") || event.equals("network.vlans")
                 || event.equals("network.neighbors") || event.equals("network.routes")
-                || event.equals("network.conntrack")))
+                || event.equals("network.conntrack") || event.equals("network.gateway_latency")))
             || (dhcpTopic.isSelected() && event.equals("dhcp.leases"))
             || (servicesTopic.isSelected() && event.equals("services.status"))
             || (addonsTopic.isSelected() && event.equals("addons.status"))

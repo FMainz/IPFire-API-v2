@@ -90,6 +90,9 @@ local %ENV = (%ENV,
     IPFIRE_API_DF_FILE => "$tmp/df",
     IPFIRE_API_DISKSTATS_FILE => "$tmp/diskstats",
     IPFIRE_API_CONNTRACK_DIRECTORY => "$tmp/conntrack",
+    IPFIRE_API_GATEWAY_RRD_FILE => "$tmp/gateway.rrd",
+    IPFIRE_API_RRDTOOL_FILE => "$tmp/rrdtool",
+    IPFIRE_API_TRACEPATH_TARGET_FILE => "$tmp/no-target",
     IPFIRE_API_APCACCESS_FILE => "$tmp/apcaccess",
     IPFIRE_API_OPENVPN_CERT_DIR => "$tmp/ovpn",
     IPFIRE_API_WEBGUI_PORT => 1,
@@ -122,6 +125,13 @@ sub write_fixture {
 for my $dir (qw(conntrack ovpn backup backup/addons backup/addons/backup backup/addons/includes iso)) {
     mkdir "$tmp/$dir" or die "Could not create $dir: $!";
 }
+write_fixture("$tmp/gateway.rrd", "latency stddev loss\n" . (time() - 3) . ": U U 100.000000");
+write_fixture("$tmp/rrdtool", <<'RRD');
+#!/bin/sh
+[ "$1" = lastupdate ] || exit 1
+cat "$2"
+RRD
+chmod 0700, "$tmp/rrdtool" or die $!;
 write_fixture("$tmp/conntrack/nf_conntrack_count", "1234");
 write_fixture("$tmp/conntrack/nf_conntrack_max", "262144");
 symlink $cert, "$tmp/ovpn/servercert.pem" or die "Could not link server certificate: $!";
@@ -819,12 +829,12 @@ check($json->encode($all_ack) eq $json->encode({
     id => 'watch-all', result => { event => '*', subscribed => JSON::PP::true },
 }), 'wildcard subscription is acknowledged');
 my %wildcard_events;
-for (1 .. 18) {
+for (1 .. 20) {
     my $response = read_response($subscriber, 'wildcard event');
     $wildcard_events{$response->{event} // ''} = $response->{data};
-    last if keys(%wildcard_events) >= 17;
+    last if keys(%wildcard_events) >= 18;
 }
-check(join(',', sort keys %wildcard_events) eq 'addons.status,backups.list,certificates.status,dhcp.leases,network.conntrack,network.dns,network.hosts,network.interfaces,network.neighbors,network.routes,network.traffic,network.vlans,red.status,red.traffic,services.status,system.info,updates.status',
+check(join(',', sort keys %wildcard_events) eq 'addons.status,backups.list,certificates.status,dhcp.leases,network.conntrack,network.dns,network.gateway_latency,network.hosts,network.interfaces,network.neighbors,network.routes,network.traffic,network.vlans,red.status,red.traffic,services.status,system.info,updates.status',
     'wildcard delivers every registered monitoring event under its own name');
 print {$subscriber} api_request('leave-all', 'events.unsubscribe', $all_topics)
     or die "Could not unsubscribe from all events";
@@ -849,6 +859,14 @@ check($json->encode($neighbors) eq $json->encode([{
 check($json->encode($wildcard_events{'network.conntrack'}) eq $json->encode({
     count => 1234, limit => 262144,
 }), 'conntrack event reports current entry count and configured limit');
+my $gateway_latency = $wildcard_events{'network.gateway_latency'};
+check($gateway_latency->{telemetry}{loss_percent} == 100
+    && !defined($gateway_latency->{telemetry}{latency_ms})
+    && !defined($gateway_latency->{method}), 'gateway event retains original loss while RED is offline');
+print {$subscriber} api_request('gateway-query', 'network.gateway_latency') or die "Could not query gateway latency";
+my $gateway_query = read_response($subscriber, 'gateway query');
+check($gateway_query->{result}{telemetry}{loss_percent} == 100
+    && !defined($gateway_query->{result}{method}), 'gateway diagnostic is queryable over WebSocket');
 my $routes = $wildcard_events{'network.routes'};
 my $expected_routes = {
     routes => [{ type => 'unicast', destination => 'default', via => '192.0.2.1', device => 'red0',

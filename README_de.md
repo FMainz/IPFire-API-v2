@@ -72,6 +72,10 @@ Der Installer legt `/etc/logrotate.d/ipfire-api-v2` an. Bei jedem Aufruf prüft 
 
 Beim direkten Start von `ipfire-api-daemon.pl` legt `IPFIRE_API_LOG_FILE` die Protokolldatei fest. Ohne diese Variable schreibt der Daemon seine Meldungen nach stderr. `IPFIRE_API_LOG_LEVEL` setzt die Mindeststufe (`TRACE`, `DEBUG`, `INFO`, `WARN` oder `ERROR`). Die Voreinstellung ist `INFO`.
 
+### Optionale Ersatzmessung der Gateway-Latenz
+
+Die Monitoring-Methode bzw. das Ereignis `network.gateway_latency` liest aus IPFire-Telemetry die IPv4-Gateway-Latenz, Standardabweichung (Millisekunden) und den Paketverlust (Prozent). Der ursprüngliche Messwert und sein Alter bleiben sichtbar, auch wenn er veraltet ist; ohne gültige Messung ist die ausgewählte RTT null. Meldet eine aktuelle Messung 100 % Verlust und RED ist verbunden, kann der lokale Administrator eine eigene UDP-Tracepath-Messung mit einem Hop aktivieren: eine numerische IPv4-Zieladresse hinter dem Gateway in `/etc/sysconfig/ipfire-api-v2.tracepath-target` eintragen (eine Zeile, root-verwaltet). Ohne Konfiguration wird kein Ziel automatisch verwendet. Route und antwortender erster Hop müssen zum RED-Gateway passen. Die begrenzten Messversuche werden fünf Minuten zwischengespeichert; Entfernen der Datei deaktiviert sie beim nächsten Hintergrundlauf. Die API liefert Messmethode und Zeitstempel sowie separat Telemetry- und Tracepath-Daten. Die Tracepath-Latenz ersetzt weder den ursprünglichen Paketverlust noch entscheidet sie über den RED-Verbindungsstatus.
+
 ## Zieldateibaum auf IPFire
 
 ```text

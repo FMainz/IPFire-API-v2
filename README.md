@@ -72,6 +72,10 @@ The installer adds `/etc/logrotate.d/ipfire-api-v2`. When logrotate runs, it rot
 
 When starting `ipfire-api-daemon.pl` directly, set `IPFIRE_API_LOG_FILE` to use a file. Without it, daemon messages go to stderr. `IPFIRE_API_LOG_LEVEL` sets the minimum level (`TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR`) and defaults to `INFO`.
 
+### Optional gateway latency fallback
+
+The monitoring method/event `network.gateway_latency` reads IPFire Telemetry's stored IPv4 gateway RTT, standard deviation (milliseconds) and loss (percent). The original sample and its age remain visible, even if stale; the selected RTT is null when no valid measurement is available. If a fresh sample reports 100% loss and RED is connected, a local administrator can enable an independent one-hop UDP tracepath fallback by writing a numeric IPv4 address beyond the gateway into `/etc/sysconfig/ipfire-api-v2.tracepath-target` (one line, root-managed). No target is selected by default. The route and replying first hop must match the RED gateway. Attempts are bounded and cached for five minutes; removing the file disables the fallback on the next background sample. The method and event expose the selected source and timestamp plus separate Telemetry and tracepath data. Tracepath RTT does not replace the original packet-loss value or determine RED status.
+
 ## Installed file tree on IPFire
 
 ```text

@@ -30,8 +30,9 @@ use POSIX qw(WNOHANG);
 use Socket qw(AF_INET inet_pton);
 
 use IPFire::API::Certificates qw(certificate_status);
+use IPFire::API::Red qw(red_gateway_context);
 
-our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack certificates_status filesystem_snapshot ipv4_addresses_snapshot poll_diagnostics stop_diagnostics);
+our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack network_gateway_latency certificates_status filesystem_snapshot ipv4_addresses_snapshot poll_diagnostics stop_diagnostics);
 
 my $snapshot = {};
 my $next_sample = 0;
@@ -63,13 +64,16 @@ sub certificates_status {
     return $snapshot->{certificates} // { apache => { status => 'unavailable' }, openvpn => { clients => undef } };
 }
 
-sub _command {
+sub _command { return _command_timeout('1', @_); }
+
+sub _command_timeout {
+    my ($timeout, @args) = @_;
     return unless -x '/usr/bin/timeout';
     my $pid = open my $reader, '-|';
     return unless defined $pid;
     if ($pid == 0) {
         open STDERR, '>&', \*STDOUT or POSIX::_exit(1);
-        exec '/usr/bin/timeout', '-k', '0.5', '1', @_ or POSIX::_exit(1);
+        exec '/usr/bin/timeout', '-k', '0.5', $timeout, @args or POSIX::_exit(1);
     }
     my $output = '';
     my $size;
@@ -80,8 +84,178 @@ sub _command {
         $output .= $chunk;
     }
     my $ok = close $reader;
+    my $status = $?;
     return unless defined($size) && length($output) <= 262144;
-    return ($output, $ok);
+    return ($output, $ok, $status);
+}
+
+# Telemetry collects once a minute but normally flushes its RRD queue only
+# every five minutes. Read only the fixed IPv4 gateway dataset; no flushes.
+use constant GATEWAY_SAMPLE_MAX_AGE => 420;
+use constant TRACEPATH_INTERVAL => 300;
+
+sub _finite_number {
+    my ($value, $maximum) = @_;
+    return undef unless defined($value)
+        && $value =~ /\A[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]{1,3})?\z/;
+    my $number = 0 + $value;
+    return $number <= $maximum ? $number : undef;
+}
+
+sub _parse_gateway_rrd {
+    my ($output, $now) = @_;
+    my @lines = grep { /\S/ } split /\n/, $output;
+    return undef unless @lines == 2;
+    my @names = split ' ', $lines[0];
+    return undef unless @names == 3 && join(' ', sort @names) eq 'latency loss stddev';
+    return undef unless $lines[1] =~ /\A\s*([0-9]{1,12}):\s+(.*?)\s*\z/;
+    my ($stamp, $values) = (0 + $1, $2);
+    return undef if !$stamp || $stamp > $now;
+    my @values = split ' ', $values;
+    return undef unless @values == 3;
+    my %raw;
+    @raw{@names} = @values;
+    my $latency = _finite_number($raw{latency}, 3600);
+    my $stddev = _finite_number($raw{stddev}, 3600);
+    my $loss = _finite_number($raw{loss}, 100);
+    return {
+        sampled_at => $stamp, age_seconds => $now - $stamp,
+        stale => $now - $stamp > GATEWAY_SAMPLE_MAX_AGE ? JSON::PP::true : JSON::PP::false,
+        latency_ms => defined($latency) ? 1000 * $latency : undef,
+        stddev_ms => defined($stddev) ? 1000 * $stddev : undef,
+        loss_percent => $loss,
+    };
+}
+
+sub _gateway_telemetry {
+    my ($now) = @_;
+    my $rrd = $ENV{IPFIRE_API_GATEWAY_RRD_FILE} // '/var/lib/telemetry/legacy-gateway-latency4.rrd';
+    my $tool = $ENV{IPFIRE_API_RRDTOOL_FILE} // '/usr/bin/rrdtool';
+    return undef unless -f $rrd && -x $tool;
+    my ($output, $ok) = _command($tool, 'lastupdate', $rrd);
+    return undef unless $ok;
+    return _parse_gateway_rrd($output, $now);
+}
+
+# Optional administrator-provided literal IPv4 address beyond the gateway.
+# This is not a client-provided probe target and no external address is
+# selected automatically. The normal daemon reads the file without restart.
+sub _tracepath_target {
+    my $path = $ENV{IPFIRE_API_TRACEPATH_TARGET_FILE} // '/etc/sysconfig/ipfire-api-v2.tracepath-target';
+    open my $file, '<', $path or return undef;
+    my $target = <$file>;
+    return undef unless defined($target) && length($target) <= 64 && !defined(<$file>);
+    $target =~ s/\s+\z//;
+    return undef unless $target =~ /\A[0-9.]+\z/;
+    my $bytes = inet_pton(AF_INET, $target);
+    return undef unless defined($bytes);
+    my ($first, $second) = unpack('CC', $bytes);
+    return undef if !$first || $first == 127 || $first >= 224 || ($first == 169 && $second == 254);
+    return $target;
+}
+
+sub _parse_tracepath {
+    my ($output, $gateway) = @_;
+    return undef unless $output =~ /^\s*Too many hops:/m;
+    my @rtt;
+    for my $line (split /\n/, $output) {
+        next unless $line =~ /\A\s*1:\s+(\S+)\s+([0-9]+(?:\.[0-9]+)?)ms(?:\s|\z)/;
+        return undef unless $1 eq $gateway;
+        my $ms = _finite_number($2, 60000);
+        push @rtt, $ms if defined $ms;
+    }
+    return undef unless @rtt;
+    my $sum = 0;
+    $sum += $_ for @rtt;
+    return { latency_ms => 0 + sprintf('%.3f', $sum / @rtt), reply_count => scalar @rtt };
+}
+
+sub _trace_gateway {
+    my ($ip, $target, $context) = @_;
+    my $gateway = $context->{gateway_ip};
+    return undef if $target eq $gateway;
+    # Confirm that routing to the configured target actually uses this RED
+    # gateway, not a local subnet, another WAN, a VPN or an ambiguous route.
+    my $routes = _ip_list($ip, 0, 'route', 'get', $target);
+    return undef unless $routes && @$routes == 1;
+    my $route = $routes->[0];
+    return undef unless ($route->{dev} // '') eq $context->{wan_device}
+        && (($route->{gateway} // '') eq $gateway
+            || (!defined($route->{gateway}) && $context->{wan_device} =~ /\Appp[0-9]+\z/));
+    my $tool = $ENV{IPFIRE_API_TRACEPATH_FILE} // '/usr/bin/tracepath';
+    return undef unless -x $tool;
+    # Some provider gateways suppress ICMP Echo replies but return ICMP Time
+    # Exceeded for expired TTLs. UDP tracepath with one hop can measure their
+    # RTT despite 100% Echo loss. Never mix that RTT with Telemetry's loss or
+    # standard deviation: these are different probes, not internet status.
+    my ($output, $ok, $status) = _command_timeout('5', $tool, '-4', '-n', '-m', '1', $target);
+    # An intentional hop limit may exit nonzero. Reject killed/timed-out
+    # commands and any result from a different first hop.
+    return undef unless defined($status) && ($status == 0 || $status == 256);
+    return _parse_tracepath($output, $gateway);
+}
+
+sub _gateway_latency_sample {
+    my ($ip, $previous, $now, $monotonic) = @_;
+    my $context = red_gateway_context();
+    my $gateway = $context->{gateway_ip};
+    my $telemetry = _gateway_telemetry($now);
+    my $result = { gateway_ip => $gateway, method => undef, latency_ms => undef,
+        sampled_at => undef, telemetry => $telemetry, tracepath => undef };
+    my $attempt = $previous;
+    return ($result, $attempt) unless defined($gateway) && $telemetry
+        && !$telemetry->{stale} && $telemetry->{sampled_at} >= $context->{connected_since};
+    if (defined($telemetry->{loss_percent}) && $telemetry->{loss_percent} < 100
+            && defined($telemetry->{latency_ms})) {
+        @$result{qw(method latency_ms sampled_at)} =
+            ('telemetry', $telemetry->{latency_ms}, $telemetry->{sampled_at});
+    } elsif (defined($telemetry->{loss_percent}) && $telemetry->{loss_percent} == 100) {
+        my $target = _tracepath_target();
+        return ($result, $attempt) unless defined($target);
+        my $key = join('|', $gateway, $context->{wan_device}, $context->{connected_since}, $target);
+        if (!$attempt || $attempt->{key} ne $key || $monotonic - $attempt->{monotonic} >= TRACEPATH_INTERVAL) {
+            my $measurement = _trace_gateway($ip, $target, $context);
+            $attempt = { key => $key, monotonic => $monotonic, data => {
+                target_ip => $target, gateway_ip => $gateway, sampled_at => $now,
+                latency_ms => undef, reply_count => undef,
+                status => $measurement ? 'measured' : 'unavailable',
+                %{ $measurement // {} },
+            } };
+        }
+        $result->{tracepath} = $attempt->{data};
+        if (defined($attempt->{data}{latency_ms})) {
+            @$result{qw(method latency_ms sampled_at)} =
+                ('tracepath', $attempt->{data}{latency_ms}, $attempt->{data}{sampled_at});
+        }
+    }
+    return ($result, $attempt);
+}
+
+sub network_gateway_latency {
+    my $data = $snapshot->{gateway_latency} // { gateway_ip => undef, method => undef,
+        latency_ms => undef, sampled_at => undef, telemetry => undef, tracepath => undef };
+    my $now = time();
+    my %result = %$data;
+    # Compute ages on reads too; a failed background worker cannot leave
+    # an old valid RTT masquerading as current indefinitely.
+    for my $source (qw(telemetry tracepath)) {
+        next unless $data->{$source};
+        my %sample = %{$data->{$source}};
+        $sample{age_seconds} = $now - $sample{sampled_at};
+        $sample{stale} = ($sample{age_seconds} < 0 || $sample{age_seconds} > GATEWAY_SAMPLE_MAX_AGE)
+            ? JSON::PP::true : JSON::PP::false;
+        $result{$source} = \%sample;
+    }
+    my $context = red_gateway_context();
+    if (defined($result{sampled_at}) && (!defined($context->{gateway_ip})
+            || $context->{gateway_ip} ne ($result{gateway_ip} // '')
+            || $result{sampled_at} < $context->{connected_since}
+            || $now < $result{sampled_at} || $now - $result{sampled_at} > GATEWAY_SAMPLE_MAX_AGE
+            || ($result{method} eq 'tracepath' && $result{telemetry}{stale}))) {
+        @result{qw(method latency_ms sampled_at)} = (undef, undef, undef);
+    }
+    $result{gateway_ip} = $context->{gateway_ip};
+    return \%result;
 }
 
 # GNU df reports byte and inode statistics in a single sample. Keep the
@@ -230,6 +404,8 @@ sub poll_diagnostics {
             ipsec_routes => _routes($ip, '220'), certificates => certificate_status(),
             filesystems => _filesystems(), ipv4_addresses => _ipv4_addresses($ip),
         };
+        ($data->{gateway_latency}, $data->{gateway_latency_attempt}) =
+            _gateway_latency_sample($ip, $snapshot->{gateway_latency_attempt}, time(), $now);
         print {$output} encode_json($data);
         POSIX::_exit(close($output) ? 0 : 1);
     }

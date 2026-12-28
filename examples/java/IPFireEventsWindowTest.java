@@ -61,6 +61,7 @@ final class IPFireEventsWindowTest {
             check(shows(window, "services.status") && shows(window, "addons.status"), "Both selected events visible");
             check(!shows(window, "system.info") && !shows(window, "network.conntrack"), "Unselected event hidden");
             network.doClick(0);
+            check(shows(window, "network.gateway_latency"), "Gateway latency included in the network filter");
             check(shows(window, "network.conntrack"), "Conntrack included in the network filter");
             traffic.doClick(0);
             check(shows(window, "network.traffic") && shows(window, "red.traffic"), "Grouped events");
