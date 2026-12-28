@@ -35,12 +35,15 @@ Diese Version wurde mit ChatGPT erstellt. Sie basiert auf meiner IPFire API.
   - [Phase 5 – Authentifizierung und Sicherheit](#phase-5--authentifizierung-und-sicherheit)
   - [Phase 6 – Monitoring und Ereignisse](#phase-6--monitoring-und-ereignisse)
   - [Phase 7 – IPFire-Integration](#phase-7--ipfire-integration)
-  - [Phase 8 – Künftige Kompatibilität](#phase-8--künftige-kompatibilität)
+  - [Phase 8 – Clientunabhängige Prüfung und Kompatibilität](#phase-8--clientunabhängige-prüfung-und-kompatibilität)
   - [Langfristiger IPFire-Funktionsumfang](#langfristiger-ipfire-funktionsumfang)
 - [Hinweise zur Entwicklung](#hinweise-zur-entwicklung)
 - [Lizenz](#lizenz)
 
 ## Projektziele
+
+**Grundsatz (28.12.2026):** API v2 ist eine allgemeine, clientunabhängige Schnittstelle für IPFire. Monitoring und berechtigte Verwaltung von IPFire-Einstellungen sind gleichwertige Ziele. Der Java-Testclient dient als Protokolltest und Beispiel, nicht als Vorgabe des API-Funktionsumfangs. Fremdintegrationen sind eigenständige Projekte und keine Voraussetzung für API-Funktionen oder Releases. Historische Daten sind eine optionale Ergänzung für konkrete Anwendungsfälle; Live-Status und sichere Verwaltungsfunktionen haben Vorrang.
+
 
 API v2 soll eine allgemeine Schnittstelle für IPFire sein. Langfristig sollen externe Clients alle Standardeinstellungen, verfügbaren Informationen und Protokolle einer Standardinstallation abrufen und die Standardeinstellungen verwalten können. Die dauerhafte Zwei-Wege-Verbindung ermöglicht auch den Empfang von Ereignissen.
 
@@ -211,7 +214,7 @@ Der Daemon prüft die Quell-IP-Adresse jeder TCP-Verbindung vor dem TLS-Handshak
 
 ### API-Verwaltungsseite verwenden
 
-`/cgi-bin/api.cgi` liefert weiterhin JSON für HA-IPFire. Die Antwort enthält die von HA-IPFire gelesenen Daten. Die vorhandenen Anfragen zum Verbinden, Trennen, Aktualisieren und Neustarten verwenden weiterhin ihre bisherigen API-Header. In der angemeldeten IPFire-WebGUI unter **Dienste → IPFire API v2** lassen sich API-v2-Clients und erlaubte Netze verwalten. Die Seite ist direkt unter `/cgi-bin/api-admin.cgi` erreichbar. Den Token eines neuen Clients kopieren, wenn er angezeigt wird.
+`/cgi-bin/api.cgi` liefert weiterhin JSON für bestehende v1-Clients. Die Antwort enthält weiterhin die bisherigen Monitoring-Daten. Die vorhandenen Anfragen zum Verbinden, Trennen, Aktualisieren und Neustarten verwenden weiterhin ihre bisherigen API-Header. In der angemeldeten IPFire-WebGUI unter **Dienste → IPFire API v2** lassen sich API-v2-Clients und erlaubte Netze verwalten. Die Seite ist direkt unter `/cgi-bin/api-admin.cgi` erreichbar. Den Token eines neuen Clients kopieren, wenn er angezeigt wird.
 
 Das Installationsskript im nächsten Abschnitt richtet den Menüeintrag und das Init-Skript ein. Unter **API daemon** ändern **Start** und **Stop** den aktuellen Betriebszustand. **Start at system boot** steuert den nächsten Systemstart. Der Verwaltungsdienst läuft weiter, sodass sich die API auch im gestoppten Zustand starten und konfigurieren lässt.
 
@@ -638,7 +641,7 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 
 - [x] Wiederverwendbare IPFire-Systemschnittstellen und Funktionen ermitteln.
 - [x] Die benötigten lesenden v2-Methoden und Ereignisse für Systeminformationen, RED-Verbindungsstatus, Datenverkehr, Netzwerk, DHCP-Leases, Dienste, Add-ons und Update-Status implementieren. Auf den bestehenden Ereignissen `system.info` und `red.status` aufbauen.
-- [ ] Die v2-Daten auf IPFire mit API v1 vergleichen und prüfen, ob sie den vereinbarten Monitoring-Umfang und den Datenbedarf von HA-IPFire abdecken.
+- [ ] Die v2-Daten auf IPFire mit API v1 vergleichen und prüfen, ob sie den vereinbarten Monitoring-Umfang und den unabhängig von Clients definierten API-Datenvertrag abdecken.
 - [ ] Offene Unterschiede zu v1 klären: SMART-Felder `remaining_lifetime` und `uncorrectable_errors`, Backup-Auftragsstatus sowie Abschlussstatus, Exitcode und Fehlerdetails von Pakfire-Aufträgen. IPv6-Nachbarn und den Bedarf an der ursprünglichen Routenzeile prüfen.
 
 #### 7.3 Benutzer- und Clientverwaltung erweitern
@@ -654,7 +657,9 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 
 #### 7.4 Freigegebene Verwaltungsoperationen aus API v1 übertragen
 
-- [ ] Festlegen, wie v2 die vier v1-Operationen behandelt: RED verbinden, RED trennen, IPFire aktualisieren und IPFire neu starten.
+- [x] Erste Verwaltungspriorität festgelegt: RED verbinden und trennen (online/offline), unabhängig vom verwendeten Client.
+- [ ] Den RED-Steuerungs-Aufruf und seine Antworten sowie eine separate, funktionsbezogene Schreibberechtigung festlegen. Native IPFire-Verbindungssteuerung verwenden, Anfragen validieren und je nach Operation Annahme, laufenden Auftrag, Erfolg oder Fehler melden. `red.status` bleibt maßgeblich für den tatsächlichen Verbindungszustand. Rechteverweigerung, gefahrlose Wiederholung und Trennen/Verbinden auf einem ausdrücklich freigegebenen Testsystem prüfen.
+- [ ] Die übrigen v1-Verwaltungsoperationen (Update und Neustart) separat einschließlich Berechtigungen und Sicherheitsanforderungen bewerten.
 - [ ] PPP-Profilliste und Profilwechsel, aktive DNS-Resolver-Tests, Backup-Downloads und die Steuerung von Add-on-Diensten bewerten. Für freigegebene Operationen die Berechtigungen festlegen.
 - [ ] Nach Einführung des Berechtigungsmodells die im Funktionsumfang freigegebenen Operationen implementieren. Validierung, Rechteprüfung und die Rückmeldung von Erfolg oder Fehler an Clients festlegen.
 - [ ] Freigegebene Operationen auf IPFire prüfen, bevor Clients sie verwenden können.
@@ -666,7 +671,7 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 - [x] Unter `api-admin.cgi` eine eigene API-v2-Verwaltungsoberfläche für Client-Zugänge und erlaubte Netze bereitstellen.
 - [x] Einen Menüeintrag unter Dienste und getrennte Bedienelemente für den laufenden API-Daemon und seinen Autostart hinzufügen.
 - [x] Prüfen, dass sich die Verwaltungsseite in der IPFire-WebGUI öffnen lässt.
-- [x] Prüfen, dass HA-IPFire die benötigten Monitoring-Daten weiterhin über `api.cgi` erhält.
+- [x] Prüfen, dass bestehende v1-Clients die Monitoring-Daten weiterhin über `api.cgi` erhalten.
 - [x] Prüfen, dass die IPFire-WebGUI beim Anlegen eines Clients dessen Token anzeigt.
 - [x] Prüfen, dass beim Löschen eines Clients über die IPFire-WebGUI dessen Eintrag aus der Client-Liste verschwindet.
 - [x] Auf IPFire prüfen, dass über die WebGUI gespeicherte Netzwerkeinstellungen automatisch wirksam werden.
@@ -692,7 +697,7 @@ Der Rundgang auf IPFire Core Update 206 hat diese möglichen Erweiterungen ergeb
 | Net-Traffic | Vorhandene Empfangs-, Sende- und Gesamtbytes je Schnittstelle prüfen. Mit Tages- und Monatssummen beginnen und die auf IPFire verfügbaren vnStat-Daten sowie deren Zeitraumgrenzen abgleichen. Fünfminuten- und Stundensummen sowie die Tage mit dem höchsten Datenvolumen bei Bedarf bewerten. |
 | OpenVPN-Statistiken | Anzahl aktiver Roadwarrior-Sitzungen sowie Name und Zustand konfigurierter Standorttunnel prüfen. Null aktive Sitzungen von fehlenden Daten unterscheiden. Sitzungsdauer und Bytezähler anhand gefüllter Ansichten bewerten. |
 | Hardwaresensoren | Die ACPI-Thermalzonen der WebUI mit `system.info.sensors` auf IPFire vergleichen. Messwerte für fehlende Zonen ergänzen. |
-| Verlaufsabruf | Core Update 207 ersetzt collectd durch [telemetryd](https://www.ipfire.org/blog/ipfire-2-29-core-update-207-released-see-what-your-firewall-is-doing). Vor dem Verlaufsabruf die neuen Datenquellen und Kompatibilität mit älteren Core Updates prüfen. Den Zugriff auf gespeicherte IPFire-Zeitreihen und deren Zusammenfassungen gemeinsam für CPU, Takt, Last, Speicher, Laufwerks-I/O, internen und externen Netzwerkverkehr, Netzwerkdiagnose und Temperaturen bewerten. Live-Zähler für WAN und lokale Zonen sind vorhanden. |
+| Verlaufsabruf | Core Update 207 ersetzt collectd durch [telemetryd](https://www.ipfire.org/blog/ipfire-2-29-core-update-207-released-see-what-your-firewall-is-doing). Optionale spätere Funktion: Bedarf unabhängiger Clients und dann Datenquellen und Kompatibilität mit älteren Core Updates prüfen. Den Zugriff auf gespeicherte IPFire-Zeitreihen und deren Zusammenfassungen gemeinsam für CPU, Takt, Last, Speicher, Laufwerks-I/O, internen und externen Netzwerkverkehr, Netzwerkdiagnose und Temperaturen bewerten. Live-Zähler für WAN und lokale Zonen sind vorhanden. |
 | Add-on WIO | Eine optionale, lesende Geräteübersicht prüfen. Hostname oder FQDN, IP-Adresse, Zone, aktivierte Prüfung, Prüfmethode, letzten Prüfzeitpunkt und Zustand `online`/`offline`/`unknown` erfassen. Bestehende WIO-Ergebnisse lesen und veraltete oder nicht verfügbare Daten kenntlich machen. |
 | Add-on IPTraffic | Optionalen Lesezugriff auf empfangene und gesendete Datenmengen je überwachtem Client für Gesamt, Monat, Woche und Heute prüfen. Zeitraumgrenzen abgleichen und Clientdiagramme beim Verlaufsabruf berücksichtigen. Die ARP-Geräteliste ist über `network.neighbors` bereits verfügbar. |
 
@@ -700,7 +705,7 @@ Die IPTraffic-Übersicht und ihre aufklappbare ARP-Tabelle wurden auf Core Updat
 
 **Wiederverwendung von telemetry (Recherche, 28.12.2026):** Der öffentliche [telemetry-Quellcode](https://git.ipfire.org/?p=telemetry.git;a=summary) im Stand `68e4e6918b2a5707998d3ff8d9e339bf66a18174` definiert Gateway-Latenz, Firewall-Zähler (iptables/nftables), Conntrack-Anzahl/Limit, VPN-Statistik, Netzwerk-Zähler und -Raten, Laufwerks-/SMART-Werte einschließlich NVMe, RAID, CPU/RAM, Load, PSI, Dienstressourcen, Sensoren, DNS, IPS und WLAN-Statistik. Build-Optionen und vorhandene Geräte bestimmen, welche Quellen tatsächlich auf einem IPFire-System verfügbar sind. Die installierten RRDs von Core 207 vor einer Feldzuordnung erfassen.
 
-Bestehende Live-Methoden behalten und einen gemeinsamen, begrenzten, rein lesenden Telemetrie-Zugriff für die letzten gespeicherten Werte und ihre Verläufe umsetzen. Upstream verwendet `/var/lib/telemetry`, 60 Sekunden Messintervall und normalerweise 300 Sekunden Schreibintervall. Zeitstempel, Auflösung, Aggregation und Einheiten mitliefern; unbekannte oder veraltete Werte nicht als aktuell oder Null ausgeben. RRD-Rohzähler (lastupdate) von verdichteten Raten pro Sekunde (fetch) unterscheiden. Keine regelmäßigen Flushes oder zusätzlichen Pings für API-Anfragen auslösen. Vordefinierte Datensätze und validierte Objektkennungen statt beliebiger Dateipfade zulassen. Bestehende Kompatibilität vor Core 207 bewahren. Conntrack-Aufteilung nach Protokoll/Zustand, aktuelle VPN-Sitzungen, exakte vnStat-Zeitraumsummen, WIO und IPTraffic gesondert bewerten. Zuerst das RRD-Schema unter Core 207 prüfen.
+Bestehende Live-Methoden behalten. Zuerst gezielt vorhandene Messwerte wie die Gateway-Latenz über einen kleinen, begrenzten, rein lesenden Telemetrie-Zugriff nutzen. Eine allgemeine Verlaufsschnittstelle bleibt eine optionale spätere Funktion für unabhängige Clients, die Daten aus der Zeit vor ihrer Verbindung benötigen; keine Voraussetzung für die Kern-API oder RED-Steuerung. Upstream verwendet `/var/lib/telemetry`, 60 Sekunden Messintervall und normalerweise 300 Sekunden Schreibintervall. Zeitstempel, Auflösung, Aggregation und Einheiten mitliefern; unbekannte oder veraltete Werte nicht als aktuell oder Null ausgeben. RRD-Rohzähler (lastupdate) von verdichteten Raten pro Sekunde (fetch) unterscheiden. Keine regelmäßigen Flushes oder zusätzlichen Pings für API-Anfragen auslösen. Vordefinierte Datensätze und validierte Objektkennungen statt beliebiger Dateipfade zulassen. Bestehende Kompatibilität vor Core 207 bewahren. Conntrack-Aufteilung nach Protokoll/Zustand, aktuelle VPN-Sitzungen, exakte vnStat-Zeitraumsummen, WIO und IPTraffic gesondert bewerten. Zuerst das RRD-Schema unter Core 207 prüfen.
 
 #### 7.7 API-Kandidaten aus dem Menü System
 
@@ -801,17 +806,11 @@ Die lokalen Kopien unter `Server-Dateien/logs.cgi/` belegen die folgenden Datenq
 
 Mit Tagesberichten und aggregierten Firewall- und IPS-Ereignissen beginnen, sofern die verfügbaren Daten dafür ausreichen. Felder und Archivformate bei der Umsetzung auf dem Zielsystem prüfen. Für Detailabfragen freigegebene Quellen, Zeitfenster und Ergebnisgrenzen festlegen. Weiterblättern über Rotation und Archivdateien hinweg prüfen. Passwörter, Tokens und Schlüssel in Ausgaben auslassen.
 
-### Phase 8 – Künftige Kompatibilität
+### Phase 8 – Clientunabhängige Prüfung und Kompatibilität
 
-- [ ] Mit HA-IPFire prüfen, ob die nach API v2 übernommenen Monitoring-Funktionen alle benötigten Daten liefern.
-- [ ] Verbindungsprüfungen und Ausweichmöglichkeiten in der folgenden Reihenfolge in HA-IPFire ergänzen.
-- [ ] Die API anhand von Tests und Rückmeldungen aus der Community erweitern.
-
-| Priorität | Schnittstelle | Wann HA-IPFire sie verwendet |
-|---|---|---|
-| Bevorzugt | API v2 | Wenn sich HA-IPFire mit API v2 verbinden und sie für das Monitoring verwenden kann |
-| Erste Ausweichmöglichkeit | `api.cgi` | Wenn API v2 nicht verfügbar oder nicht nutzbar ist und `api.cgi` funktioniert |
-| Zweite Ausweichmöglichkeit | `speed.cgi` | Wenn weder `api.cgi` noch API v2 nutzbar sind. Damit lässt sich der Datenverkehr auf der RED-Schnittstelle grundlegend überwachen. |
+- [ ] Den dokumentierten API-Vertrag (Anfragen, Antworten, Ereignisse, Berechtigungen und Fehlerzustände) mit einem generischen Client und automatisierten Tests prüfen.
+- [ ] Bestehende v1-Installationen kompatibel halten. Die Migration externer Anwendungen ist nicht Bestandteil des API-v2-Projekts und keine Release-Voraussetzung.
+- [ ] Die API anhand konkreter Anwendungsfälle, Tests und Rückmeldungen aus der Community erweitern, unabhängig von einem bestimmten Client.
 
 ### Langfristiger IPFire-Funktionsumfang
 
@@ -821,11 +820,11 @@ Mit Tagesberichten und aggregierten Firewall- und IPS-Ereignissen beginnen, sofe
 
 ### Optionaler letzter Schritt – Verteilung des Java-Testclients
 
-- [ ] Nach Abschluss der wesentlichen API-v2-Monitoring-Funktionen und der HA-IPFire-Anbindung eine optionale eigenständige Windows-Version des Java-Testclients mit gebündelter Laufzeitumgebung prüfen (zum Beispiel mit `jpackage`), damit keine separate Java-Installation erforderlich ist. Die plattformübergreifende JAR für Java 11 oder neuer bleibt der Standard. Start unter Windows, Paketgröße und Lizenzbedingungen der Laufzeitumgebung vor Veröffentlichung prüfen.
+- [ ] Nach Abschluss der wesentlichen API-v2-Monitoring- und Verwaltungsfunktionen eine optionale eigenständige Windows-Version des Java-Testclients mit gebündelter Laufzeitumgebung prüfen (zum Beispiel mit `jpackage`), damit keine separate Java-Installation erforderlich ist. Die plattformübergreifende JAR für Java 11 oder neuer bleibt der Standard. Start unter Windows, Paketgröße und Lizenzbedingungen der Laufzeitumgebung vor Veröffentlichung prüfen.
 
 ## Hinweise zur Entwicklung
 
-HA-IPFire ist einer der Clients der API. Die Integration wird angepasst, sobald API v2 die dafür benötigten Monitoring-Funktionen bereitstellt. `api.cgi` bleibt als Ausweichmöglichkeit für bestehende Installationen verfügbar und erhält die nötige Wartung und Fehlerkorrekturen.
+Externe Clients verwenden dieselbe dokumentierte, programmiersprachenunabhängige API. Ihre Integration erfolgt unabhängig von der API-v2-Entwicklung. `api.cgi` bleibt für bestehende Installationen kompatibel verfügbar und erhält die nötige Wartung und Fehlerkorrekturen.
 
 API v2 entsteht schrittweise. Funktionen, Schnittstellen und Implementierungsdetails können sich während der Entwicklung ändern.
 

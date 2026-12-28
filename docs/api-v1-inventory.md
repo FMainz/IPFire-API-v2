@@ -1,6 +1,6 @@
 # API v1 inventory
 
-This inventory compares the standalone [IPFire-API CGI](https://github.com/FMainz/IPFire-API/blob/15da30e7d60bbc1e3f078e32e1e345284e810c28/cgi-bin/api.cgi), the [compatibility CGI in this repository](../cgi-bin/api.cgi), and the [HA-IPFire v0.3.7 coordinator](https://github.com/FMainz/HA-IPFire/blob/v0.3.7/custom_components/ipfire/coordinator.py). HA-IPFire v0.3.7 is the verified consumer. Other clients may use the documented v1 interface.
+This inventory compares the standalone [IPFire-API CGI](https://github.com/FMainz/IPFire-API/blob/15da30e7d60bbc1e3f078e32e1e345284e810c28/cgi-bin/api.cgi), the [compatibility CGI in this repository](../cgi-bin/api.cgi), and the [HA-IPFire v0.3.7 coordinator](https://github.com/FMainz/HA-IPFire/blob/v0.3.7/custom_components/ipfire/coordinator.py). HA-IPFire v0.3.7 is a historically verified example consumer of v1, not a requirement or target for API v2. API v2 is client-independent; define its scope by IPFire data and authorized administration, not by the needs of any one application.
 
 ## Monitoring
 
@@ -29,4 +29,4 @@ This inventory compares the standalone [IPFire-API CGI](https://github.com/FMain
 | `create_backup`, `download_backup`, `delete_backup` | No use verified | Standalone v1 CGI |
 | `dns_check_servers`, `dns_add_server`, `dns_edit_server`, `dns_toggle_server`, `dns_delete_server`, `dns_save_settings` | No use verified | Standalone v1 CGI |
 
-Phase 7.1 covers all v1 read-only data. The foundational read-only methods and events in phase 7.2 are implemented; systematic v1 parity and HA-IPFire acceptance, and the remaining field-level differences, still need verification. The CGI actions above still need a decision about their v2 scope and permissions.
+Phase 7.1 covers all v1 read-only data. The foundational read-only methods and events in phase 7.2 are implemented; systematic v1 parity against the independent API contract, and the remaining field-level differences, still need verification. The CGI actions above still need a decision about their v2 scope and permissions.

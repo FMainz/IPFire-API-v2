@@ -4,7 +4,7 @@
 
 [Deutsch](README_de.md)
 
-IPFire API v2 provides IPFire data for monitoring, Home Assistant and custom clients. The current test version provides **read-only access**. Clients authenticate with a token over WebSocket with TLS (WSS). Requests, responses and events use **JSON**.
+IPFire API v2 is a general-purpose interface for IPFire. Independent clients can retrieve status and monitoring data and, as the API evolves, manage selected IPFire settings and operations with explicit permissions. The current test version provides **read-only access**; write operations are planned, not yet available. Clients authenticate with a token over WebSocket with TLS (WSS). Requests, responses and events use **JSON**.
 
 ## Install on IPFire
 

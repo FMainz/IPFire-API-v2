@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-IPFire API v2 stellt IPFire-Daten für Monitoring, Home Assistant und eigene Clients bereit. Die aktuelle Testversion bietet **lesenden Zugriff**. Clients verwenden einen Token und verbinden sich über WebSocket mit TLS (WSS). Anfragen, Antworten und Ereignisse verwenden **JSON**.
+IPFire API v2 ist eine allgemeine Schnittstelle für IPFire. Beliebige eigene Clients sollen Status- und Monitoring-Daten abrufen und mit expliziten Berechtigungen ausgewählte IPFire-Einstellungen und Verwaltungsoperationen ausführen können. Die aktuelle Testversion bietet **lesenden Zugriff**; schreibende Funktionen sind geplant und noch nicht verfügbar. Clients verwenden einen Token und verbinden sich über WebSocket mit TLS (WSS). Anfragen, Antworten und Ereignisse verwenden **JSON**.
 
 ## Installation auf IPFire
 
