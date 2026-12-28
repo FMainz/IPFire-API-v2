@@ -31,12 +31,13 @@ use Socket qw(AF_INET inet_pton);
 
 use IPFire::API::Certificates qw(certificate_status);
 
-our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack certificates_status poll_diagnostics stop_diagnostics);
+our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack certificates_status filesystem_snapshot poll_diagnostics stop_diagnostics);
 
 my $snapshot = {};
 my $next_sample = 0;
 my $job;
 
+sub filesystem_snapshot { return $snapshot->{filesystems}; }
 sub network_neighbors { return { neighbors => $snapshot->{neighbors} }; }
 sub network_routes { return { routes => $snapshot->{routes}, ipsec_routes => $snapshot->{ipsec_routes} }; }
 # The kernel exposes these counters directly; reading them does not walk
@@ -80,6 +81,47 @@ sub _command {
     my $ok = close $reader;
     return unless defined($size) && length($output) <= 262144;
     return ($output, $ok);
+}
+
+# GNU df reports byte and inode statistics in a single sample. Keep the
+# normal local-filesystem inventory (no remote mounts or dummy filesystems).
+sub _parse_filesystems {
+    my ($output) = @_;
+    my @lines = split /\n/, $output;
+    return undef unless @lines && shift(@lines) =~ /\AFilesystem\s+Type\s+/;
+    my %mounts;
+    for my $line (@lines) {
+        next unless length $line;
+        my ($source, $type, $total, $used, $available, $percent,
+            $itotal, $iused, $ifree, $ipercent, $target) = $line =~
+            /\A(.+?)\s+(\S+)\s+([0-9]+|-)\s+([0-9]+|-)\s+(-?[0-9]+|-)\s+([0-9]+%|-)\s+([0-9]+|-)\s+([0-9]+|-)\s+(-?[0-9]+|-)\s+([0-9]+%|-)\s+(\/.*)\z/;
+        return undef unless defined $target;
+        my @usage = map { $_ eq '-' ? undef : 0 + $_ } ($total, $used, $available);
+        my @inodes = map { $_ eq '-' ? undef : 0 + $_ } ($itotal, $iused, $ifree);
+        my %space;
+        @space{qw(total used available use_percent)} =
+            (@usage, $percent eq '-' ? undef : 0 + substr($percent, 0, -1));
+        my %inode;
+        # Filesystems without a fixed inode inventory (e.g. FAT) report
+        # zeros and no percentage. Do not present these as a real capacity.
+        @inode{qw(total used available use_percent)} =
+            ($ipercent eq '-' && defined($inodes[0]) && $inodes[0] == 0
+                ? (undef, undef, undef, undef)
+                : (@inodes, $ipercent eq '-' ? undef : 0 + substr($ipercent, 0, -1)));
+        $mounts{$target} = { source => $source, filesystem_type => $type,
+            %space, inodes => \%inode };
+    }
+    return \%mounts;
+}
+
+sub _filesystems {
+    my $df = $ENV{IPFIRE_API_DF_FILE} // '/bin/df';
+    return undef unless -x $df;
+    local $ENV{LC_ALL} = 'C';
+    my ($output, $ok) = _command($df, '-l', '-B1',
+        '--output=source,fstype,size,used,avail,pcent,itotal,iused,iavail,ipcent,target');
+    return undef unless defined($output) && $ok;
+    return _parse_filesystems($output);
 }
 
 sub _ip_list {
@@ -159,6 +201,7 @@ sub poll_diagnostics {
         my $data = {
             neighbors => _neighbors($ip), routes => _routes($ip, 'main'),
             ipsec_routes => _routes($ip, '220'), certificates => certificate_status(),
+            filesystems => _filesystems(),
         };
         print {$output} encode_json($data);
         POSIX::_exit(close($output) ? 0 : 1);

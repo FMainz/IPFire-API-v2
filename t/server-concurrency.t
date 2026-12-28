@@ -85,6 +85,8 @@ local %ENV = (%ENV,
     IPFIRE_API_NET_DIRECTORY => "$tmp/net",
     IPFIRE_API_VLANS_FILE => "$tmp/vlans",
     IPFIRE_API_IP_FILE => "$tmp/ip",
+    IPFIRE_API_DF_FILE => "$tmp/df",
+    IPFIRE_API_DISKSTATS_FILE => "$tmp/diskstats",
     IPFIRE_API_CONNTRACK_DIRECTORY => "$tmp/conntrack",
     IPFIRE_API_APCACCESS_FILE => "$tmp/apcaccess",
     IPFIRE_API_OPENVPN_CERT_DIR => "$tmp/ovpn",
@@ -144,6 +146,15 @@ case "$*" in
     *) exit 1 ;;
 esac
 IP
+write_fixture("$tmp/df", <<'DF');
+#!/bin/sh
+[ "$*" = '-l -B1 --output=source,fstype,size,used,avail,pcent,itotal,iused,iavail,ipcent,target' ] || exit 1
+printf '%s\n' 'Filesystem Type 1B-blocks Used Avail Use% Inodes IUsed IFree IUse% Mounted on' \
+    '/dev/test1 ext4 100000 20000 75000 22% 10000 500 9500 5% /' \
+    '/dev/nvme0n1p1 vfat 50000 100 49900 1% 0 0 0 - /boot'
+DF
+chmod 0700, "$tmp/df" or die "Could not enable df fixture: $!";
+write_fixture("$tmp/diskstats", "8 0 sda 10 0 40 0 20 0 80 0 0 90 0\n259 0 nvme0n1 100 0 400 0 200 0 800 0 1 900 0");
 write_fixture("$tmp/apcaccess", <<'APC');
 #!/bin/sh
 [ "$*" = 'status' ] || exit 1
@@ -556,6 +567,9 @@ check(($system->{cpu}{idle} // -1) >= 0 && $system->{cpu}{total} >= $system->{cp
     && ($system->{disk}{root}{total} // 0) > 0 && defined($system->{disk}{root}{use_percent})
     && exists($system->{disk}{sda}),
     'system.info reports cumulative CPU counters and byte counts for memory and the root filesystem');
+check($json->encode($system->{disk}{sda}) eq $json->encode($system->{disk}{devices}{sda})
+    && $system->{disk}{devices}{nvme0n1}{sectors_read} == 400,
+    'system.info reports dynamic disk counters while retaining the legacy sda object');
 my $expected_cpu = { total => 621, idle => 450, user => 100, nice => 20, system => 30,
     idle_raw => 400, iowait => 50, irq => 6, softirq => 7, steal => 8, guest => 9, guest_nice => 10 };
 check($json->encode($system->{cpu}) eq $json->encode($expected_cpu)
@@ -812,6 +826,10 @@ check($json->encode($routes) eq $json->encode($expected_routes),
     'routes report the main table and an absent IPsec table as empty');
 print "# Routes returned: ", $json->encode($routes), "\n"
     if $json->encode($routes) ne $json->encode($expected_routes);
+my $filesystems = $wildcard_events{'system.info'}{disk}{filesystems};
+check($filesystems->{'/' }{inodes}{used} == 500 && $filesystems->{'/boot'}{filesystem_type} eq 'vfat'
+    && !defined($filesystems->{'/boot'}{inodes}{total}),
+    'system.info reports cached local filesystem space and inode usage');
 my $certificates = $wildcard_events{'certificates.status'};
 my $vpn_clients = $certificates->{openvpn}{clients};
 check($certificates->{apache}{status} eq 'unavailable'

@@ -409,11 +409,15 @@ Use `{"id":"info-1","method":"system.info"}` for system information. This method
 | `memory.swap_total`, `memory.swap_free`, `memory.swap_used` | Swap bytes from `/proc/meminfo`; used is total minus free (zero if swap is disabled; `null` if inputs are unavailable or inconsistent) |
 | `disk.root` | `total`, `used` and `available` in bytes, plus `use_percent` |
 | `disk.sda` | Completed reads and writes, sectors read and written, I/O in progress and I/O time in milliseconds, from `/proc/diskstats` |
+| `disk.filesystems` | Local filesystem usage keyed by mount point: `source`, `filesystem_type`, `total`, `used`, `available` (bytes), `use_percent` and an `inodes` object with the corresponding entry counts and percentage. |
+| `disk.devices` | Per-device and per-partition counters from `/proc/diskstats`, keyed by the actual kernel name. Same fields as `disk.sda`; sector size is 512 bytes, I/O time is milliseconds. |
 | `smart` | Cached SMART health and supported readings for `/dev/sda`, with `sampled_at` in Unix seconds |
 | `sensors` | Optional hardware readings with the original `sensors -j` structure |
 
 Unavailable readings are `null`. For example, `disk.sda` is `null` when the system has no `sda` device.
 Root filesystem readings may be shared for up to five seconds across connections.
+Filesystem data is sampled in the background every 30 seconds; the normal local GNU `df` inventory omits duplicates and dummy filesystems, and excludes remote mounts. Unavailable data is `null`; unsupported inode counts are `null`. The legacy `disk.root` and `disk.sda` are unchanged. Device and partition counters overlap and must not be summed indiscriminately.
+
 SMART is sampled in the background at startup and then at most once per hour,
 including after a failed check. `smart` is `null` until a sample is available.
 Later failed or skipped checks retain the last reading and its timestamp.
@@ -853,7 +857,7 @@ The review of IPFire Core Update 206 identified these additions. Agree on the da
 | CPU and load | 1-, 5- and 15-minute load averages implemented and verified on Core Update 207 (live WebSocket event; values consistent with the telemetry chart at a different sampling time). Individual CPU time counters and frequency per logical CPU in MHz implemented and verified on Core Update 207: all four logical CPU frequencies returned; individual counters reproduce the legacy `total` and `idle`. The local test suite passed all 304 tests. |
 | Memory | Shared memory and swap totals, free space and usage in bytes implemented and verified in a live WebSocket event on Core Update 207; swap usage matched the telemetry chart at 48 KiB. Total RAM, cache and buffers were consistent. Compare how the WebGUI calculates used RAM and its percentage before adding corresponding fields. |
 | Services | RSS in bytes for system and add-on services and add-on autostart implemented using the Core 207 WebGUI process sources (`VmRSS`, `addonctrl status` and `boot-status`). Existing boolean service structures remain compatible. Verified on Core 207 (2026-12-27): running services return positive RSS, stopped services return zero, and Transmission reports RSS and enabled autostart. |
-| Disks and filesystems | Add space and inode usage by mount point first. Then extend read and write counters to additional disks and partitions and assess active/standby status without waking disks. See 7.2 for missing SMART fields. |
+| Disks and filesystems | Implemented mount-point space and inode usage (`disk.filesystems`) and dynamic block-device/partition counters (`disk.devices`); verified live on Core 207 (2026-12-28), including root, boot, EFI and all four SATA partitions. 359 local tests passed. Then assess active/standby status without waking disks. See 7.2 for missing SMART fields. |
 | MD RAID status | Evaluate optional read-only Linux software RAID monitoring. Report array name, RAID level, health and rebuild or resync progress where available. Distinguish an empty array inventory from an unavailable status source. |
 | Network diagnostics | Implemented the current Conntrack entry count and limit as `network.conntrack`; verified in the live WebSocket event on Core Update 207 (2026-12-27). All 344 local tests passed. Check the existing gateway latency source and the firewall counter categories and units. Consider emitting route flags such as `linkdown`. |
 | Connections | Consider aggregate Conntrack counts by protocol or state as a follow-up to count and limit. Evaluate whether clients need individual entries and define filters, result limits and permissions before exposing addresses and ports. |

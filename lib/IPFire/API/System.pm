@@ -30,6 +30,7 @@ use Sys::Hostname qw(hostname);
 use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
 
 use IPFire::API::Config qw(get_config);
+use IPFire::API::Diagnostics qw(filesystem_snapshot);
 use IPFire::API::Red qw(red_status);
 use IPFire::API::Smart qw(smart_snapshot);
 
@@ -52,6 +53,7 @@ sub system_info {
 
     my ($kernel_name, undef, $kernel_release, undef, $machine) = uname();
     my $sensors = _sensors_info();
+    my $devices = _block_counters();
     return {
         hostname       => hostname(),
         ipfire_release => $release,
@@ -62,7 +64,8 @@ sub system_info {
         cpu_frequency_mhz => _cpu_frequency_mhz(),
         load_average   => _load_average(),
         memory         => _memory_info(),
-        disk           => { root => _root_usage(), sda => _sda_counters() },
+        disk           => { root => _root_usage(), sda => $devices ? $devices->{sda} : undef,
+                            filesystems => filesystem_snapshot(), devices => $devices },
         smart          => smart_snapshot(),
         (defined($sensors) ? (sensors => $sensors) : ()),
     };
@@ -236,19 +239,26 @@ sub _root_usage {
     return $root_usage = \%usage;
 }
 
-sub _sda_counters {
-    return undef unless open my $file, '<', '/proc/diskstats';
+sub _block_counters {
+    my $path = $ENV{IPFIRE_API_DISKSTATS_FILE} // '/proc/diskstats';
+    return undef unless open my $file, '<', $path;
+    my %devices;
     while (my $line = <$file>) {
         my @fields = split ' ', $line;
-        next unless @fields >= 14 && $fields[2] eq 'sda';
+        next unless @fields >= 3 && $fields[0] =~ /\A[0-9]+\z/
+            && $fields[1] =~ /\A[0-9]+\z/ && $fields[2] =~ /\A[\w.-]+\z/;
+        my $name = $fields[2];
         my @values = @fields[3, 5, 7, 9, 11, 12];
-        return undef if grep { !/\A[0-9]+\z/ } @values;
+        if (@fields < 14 || grep { !defined($_) || !/\A[0-9]+\z/ } @values) {
+            $devices{$name} = undef;
+            next;
+        }
         my %counters;
         @counters{qw(reads sectors_read writes sectors_written io_in_progress io_time)}
             = map { 0 + $_ } @values;
-        return \%counters;
+        $devices{$name} = \%counters;
     }
-    return undef;
+    return \%devices;
 }
 
 sub _first_line {
