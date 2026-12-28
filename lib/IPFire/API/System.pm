@@ -30,7 +30,7 @@ use Sys::Hostname qw(hostname);
 use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
 
 use IPFire::API::Config qw(get_config);
-use IPFire::API::Diagnostics qw(filesystem_snapshot);
+use IPFire::API::Diagnostics qw(filesystem_snapshot ipv4_addresses_snapshot);
 use IPFire::API::Red qw(red_status);
 use IPFire::API::Smart qw(smart_snapshot smart_devices_snapshot);
 
@@ -318,6 +318,7 @@ sub network_interfaces {
     my $network = _fireinfo_profile()->{network};
     $network = {} unless ref($network) eq 'HASH';
     my %result = (interfaces => {});
+    my $addresses = ipv4_addresses_snapshot();
     for my $zone (qw(red green orange blue)) {
         my $device = $devices ? $devices->{$zone} : undef;
         my $configured = $network->{$zone};
@@ -327,7 +328,8 @@ sub network_interfaces {
         $result{$zone} = defined($configured) ? ($configured ? JSON::PP::true : JSON::PP::false) : undef;
         my $interface = _interface_data($device);
         if ($interface) {
-            %$interface = (%$interface, %{_interface_hardware($device)});
+            %$interface = (%$interface, %{_interface_hardware($device)},
+                ipv4_addresses => defined($addresses) ? $addresses->{$device} : undef);
         }
         $result{interfaces}{$zone} = $interface;
     }

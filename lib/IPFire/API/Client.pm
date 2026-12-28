@@ -104,7 +104,7 @@ sub queue_event {
         }
         if ($change_events{$name}) {
             my $state = $name eq 'red.status'
-                ? join("\0", map { $data->{$_} // '' } qw(status connected_since profile external_ip external_hostname))
+                ? join("\0", map { $data->{$_} // '' } qw(status connected_since profile external_ip external_hostname wan_device gateway_ip))
                 : $event_json->encode($data);
             next if $state eq ($subscription->{last_state} // '');
             $subscription->{last_state} = $state;

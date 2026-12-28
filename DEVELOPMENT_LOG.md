@@ -459,6 +459,7 @@ The `interfaces` object is keyed by zone. Each present device provides `device`,
 
 | Fields | Values |
 | --- | --- |
+| `ipv4_addresses` | Current IPv4 addresses with `address` and `prefix_length` for the configured interface; `[]` if it has no IPv4 addresses, `null` if unavailable. Sampled in the background every 30 seconds. |
 | `mac_address`, `mtu`, `operstate` | Interface address, MTU in bytes and Linux operational state |
 | `speed_mbps`, `duplex`, `link_detected` | Current link speed, duplex and carrier from sysfs |
 | `vendor_id`, `device_id`, `bus_info` | Hardware identifiers and bus address |
@@ -592,12 +593,12 @@ Subscribe to `red.status` to monitor the RED interface:
 
 The daemon sends the current RED status after confirming the subscription. It
 then checks approximately every five seconds and sends an event when the
-status, connection timestamp, profile, WAN IPv4 address or hostname changes.
+status, connection timestamp, profile, WAN IPv4 address, hostname, active WAN interface or gateway changes.
 Get a fresh snapshot at any time with the parameterless method
 `{"id":"red-now","method":"red.status"}` (requires the `monitoring` role).
 
 ```json
-{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test"}}
+{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test","wan_device":"ppp0","gateway_ip":"192.0.2.1"}}
 ```
 
 The status is `connected` while IPFire's active marker exists and
@@ -608,7 +609,13 @@ present. The other states are `disconnected` and `unknown`.
 alone does not trigger events. The profile comes from IPFire's PPP settings
 and can be `null`. The WAN IPv4 address comes from IPFire's RED connection,
 which can be behind NAT. The hostname is resolved in the background and can
-be `null` until a name is available.
+be `null` until a name is available. The `wan_device` is the active RED interface from
+`red/iface` (which may be PPPoE, distinct from the physical RED interface).
+`gateway_ip` is the next hop of its lowest-metric usable IPv4 main-table
+default route, read from `/proc/net/route`. When a PPP default route is
+on-link, the valid current IPFire `red/remote-ipaddress` supplies the peer.
+Both fields are `null` when disconnected; an absent or ambiguous gateway
+is also `null`.
 
 Subscribe to `red.traffic` to receive the current byte counters after the subscription is confirmed and then about every five seconds, including when the counters are unchanged.
 
@@ -824,8 +831,8 @@ Run the full test suite on development systems with `prove -l t`.
 
 #### 7.2 Migrate API v1 monitoring to v2
 
-- [ ] Identify reusable IPFire system interfaces and functions.
-- [ ] Implement the required read-only v2 methods and events for system information, RED connection status, traffic, network, DHCP leases, services, add-ons and update status. Build on the existing `system.info` and `red.status` events.
+- [x] Identify reusable IPFire system interfaces and functions.
+- [x] Implement the required read-only v2 methods and events for system information, RED connection status, traffic, network, DHCP leases, services, add-ons and update status. Build on the existing `system.info` and `red.status` events.
 - [ ] Compare the v2 data with API v1 on IPFire and verify that it covers the agreed monitoring scope and the data HA-IPFire needs.
 - [ ] Resolve the remaining v1 monitoring differences: SMART `remaining_lifetime` and `uncorrectable_errors`, backup job status, and Pakfire job completion, exit code and error details. Evaluate IPv6 neighbors and whether clients need the original route text.
 
@@ -869,7 +876,7 @@ The review of IPFire Core Update 206 identified these additions. Agree on the da
 
 | WebGUI area | Candidate for API v2 |
 | --- | --- |
-| Home page | Expose the WAN gateway in `red.status` and IPv4 addresses with prefix lengths for the local zones. Compare the gateway with the PPPoE default route. Review zone-level status and transparent proxy mode when examining the proxy page. |
+| Home page | Implemented the active WAN interface and gateway in `red.status` and IPv4 addresses with prefix lengths on zone interfaces; verified live on Core Update 207 (2026-12-28). The gateway matched the PPPoE default route, GREEN and ORANGE prefixes were present, and the physical RED interface remained distinct. All 396 local tests passed. Review zone-level status and transparent proxy mode when examining the proxy page. |
 | CPU and load | 1-, 5- and 15-minute load averages implemented and verified on Core Update 207 (live WebSocket event; values consistent with the telemetry chart at a different sampling time). Individual CPU time counters and frequency per logical CPU in MHz implemented and verified on Core Update 207: all four logical CPU frequencies returned; individual counters reproduce the legacy `total` and `idle`. The local test suite passed all 304 tests. |
 | Memory | Shared memory and swap totals, free space and usage in bytes implemented and verified in a live WebSocket event on Core Update 207; swap usage matched the telemetry chart at 48 KiB. Total RAM, cache and buffers were consistent. Compare how the WebGUI calculates used RAM and its percentage before adding corresponding fields. |
 | Services | RSS in bytes for system and add-on services and add-on autostart implemented using the Core 207 WebGUI process sources (`VmRSS`, `addonctrl status` and `boot-status`). Existing boolean service structures remain compatible. Verified on Core 207 (2026-12-27): running services return positive RSS, stopped services return zero, and Transmission reports RSS and enabled autostart. |

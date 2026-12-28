@@ -26,7 +26,7 @@ use Errno qw(ENOENT EINTR);
 use Exporter 'import';
 use File::Temp;
 use POSIX qw(WNOHANG);
-use Socket qw(AF_INET inet_pton);
+use Socket qw(AF_INET inet_pton inet_ntop);
 use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
 
 our @EXPORT_OK = qw(red_status poll_red_hostname stop_red_hostname);
@@ -53,6 +53,9 @@ sub red_status {
         $address = undef unless defined($address) && defined inet_pton(AF_INET, $address);
     }
 
+    my $wan_device = @active ? _read_line("$directory/iface") : undef;
+    $wan_device = undef unless defined($wan_device) && $wan_device =~ /\A[A-Za-z0-9_.:-]+\z/
+        && $wan_device !~ /\A\.{1,2}\z/;
     return {
         status => $status,
         connected_since => $since,
@@ -60,8 +63,61 @@ sub red_status {
         duration_text => _duration_text($duration),
         profile => _ppp_profile(),
         external_ip => $address,
+        wan_device => $wan_device,
+        gateway_ip => defined($wan_device) ? _gateway_ip($wan_device, $directory) : undef,
         external_hostname => defined($address) ? _external_hostname($address) : undef,
     };
+}
+
+sub _read_line {
+    my ($path) = @_;
+    open my $file, '<', $path or return undef;
+    my $line = <$file>;
+    return undef unless defined $line;
+    $line =~ s/\s+\z//;
+    return length($line) ? $line : undef;
+}
+
+# Read the current IPv4 main routing table, not a possibly stale configured
+# gateway or another interface's default route. A PPP on-link default may
+# use IPFire's current remote-ipaddress (the point-to-point peer).
+sub _gateway_ip {
+    my ($device, $directory) = @_;
+    my $path = $ENV{IPFIRE_API_IPV4_ROUTE_FILE} // '/proc/net/route';
+    open my $file, '<', $path or return undef;
+    my $header = <$file>;
+    return undef unless defined($header) && $header =~ /\AIface\s+Destination\s+Gateway\s+Flags\s+/;
+    my %best;
+    my $lowest;
+    while (my $line = <$file>) {
+        my @fields = split ' ', $line;
+        next unless @fields >= 8 && $fields[0] eq $device
+            && $fields[1] eq '00000000' && $fields[7] eq '00000000'
+            && $fields[2] =~ /\A[0-9a-f]{8}\z/i && $fields[3] =~ /\A[0-9a-f]{1,8}\z/i
+            && $fields[6] =~ /\A[0-9]+\z/;
+        my $flags = hex $fields[3];
+        next unless ($flags & 1) && !($flags & 0x200);
+        my $metric = 0 + $fields[6];
+        next if defined($lowest) && $metric > $lowest;
+        if (!defined($lowest) || $metric < $lowest) {
+            %best = ();
+            $lowest = $metric;
+        }
+        my $gateway;
+        if (($flags & 2) && hex($fields[2])) {
+            # /proc/net/route represents the network-order IPv4 bytes as
+            # a native-endian 32-bit integer.
+            $gateway = inet_ntop(AF_INET, pack('L', hex($fields[2])));
+        } elsif (!hex($fields[2]) && $device =~ /\Appp[0-9]+\z/) {
+            my $peer = _read_line("$directory/remote-ipaddress");
+            $gateway = $peer if defined($peer) && $peer ne '0.0.0.0' && defined inet_pton(AF_INET, $peer);
+        }
+        $best{$gateway // ''} = 1;
+    }
+    # An equal-priority set of different next hops is ambiguous.
+    return undef unless keys(%best) == 1;
+    my ($gateway) = keys %best;
+    return length($gateway) ? $gateway : undef;
 }
 
 sub _ppp_profile {

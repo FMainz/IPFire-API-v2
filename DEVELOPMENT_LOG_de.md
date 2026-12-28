@@ -379,6 +379,7 @@ Ist die Schnittstelle oder einer der Zähler nicht verfügbar, sind beide Werte 
 
 | Felder | Werte |
 | --- | --- |
+| `ipv4_addresses` | Aktuelle IPv4-Adressen als `address` und `prefix_length` je konfigurierter Schnittstelle; leere Liste ohne IPv4-Adresse, `null` wenn nicht verfügbar. Hintergrundmessung alle 30 Sekunden. |
 | `mac_address`, `mtu`, `operstate` | MAC-Adresse, MTU in Bytes und Linux-Betriebszustand |
 | `speed_mbps`, `duplex`, `link_detected` | Aktuelle Link-Geschwindigkeit, Duplexmodus und Trägersignal aus sysfs |
 | `vendor_id`, `device_id`, `bus_info` | Hardwarekennungen und Busadresse |
@@ -451,13 +452,19 @@ Zur Überwachung der RED-Schnittstelle das Ereignis `red.status` abonnieren.
 {"id":"watch-red","method":"events.subscribe","params":{"event":"red.status"}}
 ```
 
-Der Daemon sendet nach der Abo-Bestätigung eine Momentaufnahme und prüft danach etwa alle fünf Sekunden auf Änderungen an Status, Verbindungsbeginn, Profil, WAN-IPv4-Adresse oder Hostname. Mit `{"id":"red-now","method":"red.status"}` kann ein Client mit der Rolle `monitoring` jederzeit eine aktuelle Momentaufnahme abrufen.
+Der Daemon sendet nach der Abo-Bestätigung eine Momentaufnahme und prüft danach etwa alle fünf Sekunden auf Änderungen an Status, Verbindungsbeginn, Profil, WAN-IPv4-Adresse, Hostname, aktive WAN-Schnittstelle oder Gateway. Mit `{"id":"red-now","method":"red.status"}` kann ein Client mit der Rolle `monitoring` jederzeit eine aktuelle Momentaufnahme abrufen.
 
 ```json
-{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test"}}
+{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test","wan_device":"ppp0","gateway_ip":"192.0.2.1"}}
 ```
 
-Der Status lautet `connected`, solange die IPFire-Markierungsdatei `red/active` existiert. Bei `red/keepconnected` und laufendem `pppd` ohne aktive Verbindung lautet er `connecting`. Die weiteren Zustände lauten `disconnected` und `unknown`. `connected_since` enthält die Änderungszeit der Markierungsdatei in Unix-Sekunden. `duration` gibt die Verbindungsdauer zum Zeitpunkt der Abfrage in Sekunden an. Die laufende Zeit allein löst kein neues Ereignis aus. `profile` stammt aus den PPP-Einstellungen. `external_ip` ist die IPv4-Adresse der RED-Verbindung, die auch hinter NAT liegen kann. Der Daemon löst `external_hostname` im Hintergrund auf. Solange kein Name vorliegt, ist der Wert `null`.
+Der Status lautet `connected`, solange die IPFire-Markierungsdatei `red/active` existiert. Bei `red/keepconnected` und laufendem `pppd` ohne aktive Verbindung lautet er `connecting`. Die weiteren Zustände lauten `disconnected` und `unknown`. `connected_since` enthält die Änderungszeit der Markierungsdatei in Unix-Sekunden. `duration` gibt die Verbindungsdauer zum Zeitpunkt der Abfrage in Sekunden an. Die laufende Zeit allein löst kein neues Ereignis aus. `profile` stammt aus den PPP-Einstellungen. `external_ip` ist die IPv4-Adresse der RED-Verbindung, die auch hinter NAT liegen kann. Der Daemon löst `external_hostname` im Hintergrund auf. Solange kein Name vorliegt, ist der Wert `null`. `wan_device` benennt die aktive RED-Schnittstelle aus
+`red/iface` (bei PPPoE gegebenenfalls verschieden vom physischen RED-Port).
+`gateway_ip` liefert den nächsten Hop der benutzbaren IPv4-Standardroute
+mit niedrigster Metrik für diese Schnittstelle aus `/proc/net/route`.
+Bei einer direkten PPP-Standardroute wird der gültige aktuelle Peer
+aus `red/remote-ipaddress` verwendet. Bei getrennter Verbindung sind beide
+Felder `null`; ein fehlendes oder mehrdeutiges Gateway ebenfalls.
 
 Das Ereignis `red.traffic` liefert die Byte-Zähler nach der Abo-Bestätigung und danach etwa alle fünf Sekunden, auch bei unveränderten Werten.
 
@@ -628,8 +635,8 @@ Die vollständige Testsuite auf Entwicklungssystemen mit `prove -l t` ausführen
 
 #### 7.2 Monitoring von API v1 auf v2 übertragen
 
-- [ ] Wiederverwendbare IPFire-Systemschnittstellen und Funktionen ermitteln.
-- [ ] Die benötigten lesenden v2-Methoden und Ereignisse für Systeminformationen, RED-Verbindungsstatus, Datenverkehr, Netzwerk, DHCP-Leases, Dienste, Add-ons und Update-Status implementieren. Auf den bestehenden Ereignissen `system.info` und `red.status` aufbauen.
+- [x] Wiederverwendbare IPFire-Systemschnittstellen und Funktionen ermitteln.
+- [x] Die benötigten lesenden v2-Methoden und Ereignisse für Systeminformationen, RED-Verbindungsstatus, Datenverkehr, Netzwerk, DHCP-Leases, Dienste, Add-ons und Update-Status implementieren. Auf den bestehenden Ereignissen `system.info` und `red.status` aufbauen.
 - [ ] Die v2-Daten auf IPFire mit API v1 vergleichen und prüfen, ob sie den vereinbarten Monitoring-Umfang und den Datenbedarf von HA-IPFire abdecken.
 - [ ] Offene Unterschiede zu v1 klären: SMART-Felder `remaining_lifetime` und `uncorrectable_errors`, Backup-Auftragsstatus sowie Abschlussstatus, Exitcode und Fehlerdetails von Pakfire-Aufträgen. IPv6-Nachbarn und den Bedarf an der ursprünglichen Routenzeile prüfen.
 
@@ -673,7 +680,7 @@ Der Rundgang auf IPFire Core Update 206 hat diese möglichen Erweiterungen ergeb
 
 | Bereich der WebUI | Kandidat für API v2 |
 | --- | --- |
-| Startseite | Das WAN-Gateway in `red.status` und die IPv4-Adressen mit Präfixlänge der lokalen Zonen ausgeben. Das Gateway mit der PPPoE-Standardroute abgleichen. Zonenstatus und transparenten Proxy-Modus bei der Proxy-Seite weiter prüfen. |
+| Startseite | Aktive WAN-Schnittstelle und Gateway in `red.status` sowie IPv4-Adressen mit Präfixlänge je Zonenschnittstelle implementiert und am 28.12.2026 live unter Core Update 207 geprüft. Das Gateway stimmt mit der PPPoE-Standardroute überein; GREEN und ORANGE melden Präfixe, der physische RED-Port bleibt getrennt. Alle 396 lokalen Tests bestanden. Zonenstatus und transparenten Proxy-Modus bei der Proxy-Seite weiter prüfen. |
 | CPU und Last | Load Average für 1, 5 und 15 Minuten implementiert und auf Core Update 207 geprüft (Live-WebSocket-Ereignis; Werte mit dem Telemetriediagramm bei abweichender Messzeit plausibel). Einzelne CPU-Zeitzähler und Taktfrequenz je logischer CPU in MHz implementiert und auf Core Update 207 geprüft: alle vier logischen CPU-Frequenzen vorhanden; die Einzelzähler ergeben exakt die bisherigen Werte `total` und `idle`. Alle 304 lokalen Tests bestanden. |
 | Arbeitsspeicher | Gemeinsam genutzter Speicher und Swap-Größe, freier und belegter Swap in Bytes implementiert und auf Core Update 207 im Live-WebSocket-Ereignis geprüft. Die Swap-Belegung stimmte mit 48 KiB exakt mit dem Telemetriediagramm überein; RAM-Größe, Cache und Puffer waren plausibel. Die Berechnung des benutzten RAM und seines Prozentwerts vor Übernahme mit der WebUI abgleichen. |
 | Dienste | RSS in Bytes für System- und Add-on-Dienste sowie separater Add-on-Autostart implementiert anhand der Datenquellen der Core-207-WebUI (`VmRSS`, `addonctrl status` und `boot-status`). Bestehende Boolean-Strukturen bleiben kompatibel. Unter Core 207 am 27.12.2026 geprüft: laufende Dienste melden positiven RSS, gestoppte Dienste 0; Transmission meldet RSS und aktiven Autostart. |

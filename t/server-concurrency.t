@@ -71,6 +71,7 @@ local %ENV = (%ENV,
     IPFIRE_API_NETWORK_SETTINGS_FILE => "$tmp/network.json",
     IPFIRE_API_ETHERNET_SETTINGS_FILE => "$tmp/ethernet.settings",
     IPFIRE_API_RED_DIRECTORY => "$tmp/red",
+    IPFIRE_API_IPV4_ROUTE_FILE => "$tmp/ipv4-routes",
     IPFIRE_API_PPP_SETTINGS_FILE => "$tmp/ppp.settings",
     IPFIRE_API_PROC_DIRECTORY => "$tmp/proc",
     IPFIRE_API_PID_DIRECTORY => "$tmp/run",
@@ -139,6 +140,8 @@ write_fixture("$tmp/vlans", "GREEN_VLAN_ID='25'\nGREEN_PARENT_DEV=02:00:00:00:00
 write_fixture("$tmp/ip", <<'IP');
 #!/bin/sh
 case "$*" in
+    '-4 -j address show')
+        echo '[{"ifname":"green0","addr_info":[{"family":"inet","local":"192.0.2.9","prefixlen":24},{"family":"inet","local":"198.51.100.1","prefixlen":24}]},{"ifname":"red0","addr_info":[]},{"ifname":"ppp0","addr_info":[{"family":"inet","local":"192.0.2.42","prefixlen":32}]}]' ;;
     '-4 -j neigh show')
         echo '[{"dst":"192.0.2.9","dev":"green0","lladdr":"12:34:56:78:9A:BC","state":["STALE"]}]' ;;
     '-4 -j route show table main')
@@ -617,6 +620,10 @@ check($red_hardware->{driver} eq 'igb' && $red_hardware->{driver_version} eq '6.
     && join(' ', @{$red_hardware->{supported_link_modes}}) eq '100baseT/Full 1000baseT/Full'
     && !defined($configured_interfaces->{green}{driver}),
     'network.interfaces reports physical NIC capabilities and leaves missing hardware data unavailable');
+check($json->encode($configured_interfaces->{green}{ipv4_addresses}) eq $json->encode([
+    {address => '192.0.2.9', prefix_length => 24}, {address => '198.51.100.1', prefix_length => 24},
+]) && $json->encode($configured_interfaces->{red}{ipv4_addresses}) eq '[]',
+    'IPv4 addresses with prefixes are attached to the original physical zone interface');
 for my $zone (qw(red green)) {
     my $details = $configured_interfaces->{$zone};
     $configured_interfaces->{$zone} = { map { $_ => $details->{$_} } qw(device rx_bytes tx_bytes) };
@@ -686,6 +693,7 @@ my $red_initial = read_response($subscriber, 'initial RED state');
 my $red_inactive = {
     status => 'disconnected', connected_since => undef, duration => 0, duration_text => '',
     profile => 'VDSL 100', external_ip => undef, external_hostname => undef,
+    wan_device => undef, gateway_ip => undef,
 };
 check($json->encode($red_initial) eq $json->encode({
     event => 'red.status', data => $red_inactive,
@@ -703,11 +711,19 @@ close $active or die "Could not close temporary RED marker: $!";
 my $started_at = time() - 3661;
 utime $started_at, $started_at, "$tmp/red/active" or die "Could not set temporary RED connection time: $!";
 write_fixture("$tmp/red/local-ipaddress", '192.0.2.42');
+sub route_fixture {
+    my ($gateway) = @_;
+    write_fixture("$tmp/ipv4-routes", join("\n",
+        "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT",
+        join(" ", 'ppp0', '00000000', sprintf('%08X', unpack('L', pack('C4', split(/\./, $gateway)))),
+            '0003', 0, 0, 0, '00000000', 0, 0, 0)));
+}
+route_fixture('192.0.2.1');
 my $connected_since = (stat "$tmp/red/active")[9];
 my $connected = read_response($subscriber, 'RED connected');
 my $connected_data = {
     %$red_inactive, status => 'connected', connected_since => $connected_since,
-    external_ip => '192.0.2.42',
+    external_ip => '192.0.2.42', wan_device => 'ppp0', gateway_ip => '192.0.2.1',
 };
 check($connected->{data}{duration} >= 3661 && $connected->{data}{duration_text} =~ /\A1h 1m [0-9]+s\z/,
     'RED reports the elapsed connection time and the formatted duration');
@@ -733,6 +749,11 @@ for my $connection ([$first, 'first'], [$second, 'second'], [$orange, 'orange'])
     print {$socket} api_request($id) or die "Could not keep $name connection open";
     check_pong($socket, $id);
 }
+
+route_fixture('192.0.2.2');
+my $gateway_change = read_response($subscriber, 'RED gateway change');
+check($gateway_change->{event} eq 'red.status' && $gateway_change->{data}{gateway_ip} eq '192.0.2.2',
+    'RED publishes changed gateway without a change of external address or connection time');
 
 mkdir "$tmp/proc/123" or die "Could not create test process: $!";
 write_fixture("$tmp/proc/123/stat", '123 (pppd) S 1');

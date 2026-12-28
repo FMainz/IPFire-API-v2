@@ -31,13 +31,14 @@ use Socket qw(AF_INET inet_pton);
 
 use IPFire::API::Certificates qw(certificate_status);
 
-our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack certificates_status filesystem_snapshot poll_diagnostics stop_diagnostics);
+our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack certificates_status filesystem_snapshot ipv4_addresses_snapshot poll_diagnostics stop_diagnostics);
 
 my $snapshot = {};
 my $next_sample = 0;
 my $job;
 
 sub filesystem_snapshot { return $snapshot->{filesystems}; }
+sub ipv4_addresses_snapshot { return $snapshot->{ipv4_addresses}; }
 sub network_neighbors { return { neighbors => $snapshot->{neighbors} }; }
 sub network_routes { return { routes => $snapshot->{routes}, ipsec_routes => $snapshot->{ipsec_routes} }; }
 # The kernel exposes these counters directly; reading them does not walk
@@ -134,6 +135,32 @@ sub _ip_list {
     return ref($rows) eq 'ARRAY' && !(grep { ref($_) ne 'HASH' } @$rows) ? $rows : undef;
 }
 
+sub _ipv4_addresses {
+    my ($ip) = @_;
+    my $rows = _ip_list($ip, 0, 'address', 'show');
+    return undef unless defined $rows;
+    my %interfaces;
+    for my $row (@$rows) {
+        my $device = $row->{ifname};
+        next unless defined($device) && !ref($device) && length($device);
+        my $info = $row->{addr_info};
+        if (ref($info) ne 'ARRAY') {
+            $interfaces{$device} = undef;
+            next;
+        }
+        my @addresses;
+        for my $addr (@$info) {
+            next unless ref($addr) eq 'HASH' && ($addr->{family} // '') eq 'inet'
+                && defined($addr->{local}) && !ref($addr->{local}) && defined inet_pton(AF_INET, $addr->{local})
+                && defined($addr->{prefixlen}) && !ref($addr->{prefixlen})
+                && $addr->{prefixlen} =~ /\A[0-9]+\z/ && $addr->{prefixlen} <= 32;
+            push @addresses, { address => $addr->{local}, prefix_length => 0 + $addr->{prefixlen} };
+        }
+        $interfaces{$device} = \@addresses;
+    }
+    return \%interfaces;
+}
+
 sub _neighbors {
     my ($ip) = @_;
     my $rows = _ip_list($ip, 0, 'neigh', 'show');
@@ -201,7 +228,7 @@ sub poll_diagnostics {
         my $data = {
             neighbors => _neighbors($ip), routes => _routes($ip, 'main'),
             ipsec_routes => _routes($ip, '220'), certificates => certificate_status(),
-            filesystems => _filesystems(),
+            filesystems => _filesystems(), ipv4_addresses => _ipv4_addresses($ip),
         };
         print {$output} encode_json($data);
         POSIX::_exit(close($output) ? 0 : 1);
