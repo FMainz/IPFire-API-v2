@@ -206,13 +206,18 @@ sub _memory_info {
     my %keys = (MemTotal => 'total', MemAvailable => 'available', MemFree => 'free',
         Buffers => 'buffers', Cached => 'cached', Shmem => 'shared',
         SwapTotal => 'swap_total', SwapFree => 'swap_free');
-    my %memory = map { $_ => undef } (values %keys, 'swap_used');
+    my %memory = map { $_ => undef } (values %keys, qw(swap_used used use_percent));
     my $path = $ENV{IPFIRE_API_MEMINFO_FILE} // '/proc/meminfo';
     if (open my $file, '<', $path) {
         while (my $line = <$file>) {
             next unless $line =~ /\A(\w+):\s+([0-9]+)\s+kB\s*\z/ && exists $keys{$1};
             $memory{$keys{$1}} = $2 * 1024;
         }
+    }
+    if (defined($memory{total}) && $memory{total} > 0
+            && defined($memory{available}) && $memory{available} <= $memory{total}) {
+        $memory{used} = $memory{total} - $memory{available};
+        $memory{use_percent} = 0 + sprintf('%.2f', 100 * $memory{used} / $memory{total});
     }
     if (defined($memory{swap_total}) && defined($memory{swap_free})
             && $memory{swap_free} <= $memory{swap_total}) {

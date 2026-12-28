@@ -597,12 +597,13 @@ check($json->encode($system->{load_average}) eq $json->encode({ '1m' => 0.25, '5
     'system.info reports numeric load averages in requests and events');
 my $expected_memory = {
     total => 8192 * 1024, available => 4096 * 1024, free => 1024 * 1024,
+    used => 4096 * 1024, use_percent => 50,
     buffers => 128 * 1024, cached => 2048 * 1024, shared => 256 * 1024,
     swap_total => 2048 * 1024, swap_free => 1536 * 1024, swap_used => 512 * 1024,
 };
 check($json->encode($system->{memory}) eq $json->encode($expected_memory)
     && $json->encode($event->{data}{memory}) eq $json->encode($expected_memory),
-    'system.info reports shared memory and swap byte counts in requests and events');
+    'system.info reports RAM usage, shared memory and swap in requests and events');
 
 print {$first} api_request('interfaces', 'network.interfaces') or die "Could not query network interfaces";
 my $network = read_response($first, 'network interfaces');

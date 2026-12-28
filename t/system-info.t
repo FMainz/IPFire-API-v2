@@ -39,7 +39,7 @@ sub write_fixture {
 }
 
 my $unknown_load = { map { $_ => undef } qw(1m 5m 15m) };
-my $unknown_memory = { map { $_ => undef } qw(total available free buffers cached shared swap_total swap_free swap_used) };
+my $unknown_memory = { map { $_ => undef } qw(total available free buffers cached shared swap_total swap_free swap_used used use_percent) };
 is_deeply(IPFire::API::System::_load_average(), $unknown_load, 'missing loadavg is unavailable');
 is_deeply(IPFire::API::System::_memory_info(), $unknown_memory, 'missing meminfo is unavailable');
 write_fixture($ENV{IPFIRE_API_LOADAVG_FILE}, "0.00 1.25 13.46 2/100 1234\n");
@@ -62,6 +62,7 @@ SwapCached: 16 kB
 MEMINFO
 is_deeply(IPFire::API::System::_memory_info(), {
     total => 16384 * 1024, available => 8192 * 1024, free => 2048 * 1024,
+    used => 8192 * 1024, use_percent => 50,
     buffers => 128 * 1024, cached => 4096 * 1024, shared => 512 * 1024,
     swap_total => 4096 * 1024, swap_free => 1024 * 1024, swap_used => 3072 * 1024,
 }, 'original memory fields, shared RAM and swap are all bytes');
@@ -74,6 +75,24 @@ is_deeply(IPFire::API::System::_memory_info(), { %$unknown_memory, swap_total =>
 write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "SwapTotal: 1024 kB\nSwapFree: 2048 kB\n");
 is_deeply(IPFire::API::System::_memory_info(), { %$unknown_memory, swap_total => 1024 * 1024, swap_free => 2048 * 1024 },
     'inconsistent swap counters do not produce negative used bytes');
+write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "MemTotal: 10000 kB\nMemAvailable: 9219 kB\nMemFree: 1 kB\n");
+my $usage = IPFire::API::System::_memory_info();
+is($usage->{used}, 781 * 1024, 'used RAM is total minus available, not total minus free');
+is($usage->{use_percent}, 7.81, 'used percentage is a numeric percentage');
+write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "MemTotal: 300 kB\nMemAvailable: 299 kB\n");
+is(IPFire::API::System::_memory_info()->{use_percent}, 0.33, 'percentage rounded to two decimals');
+write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "MemTotal: 1024 kB\nMemAvailable: 1024 kB\n");
+$usage = IPFire::API::System::_memory_info();
+is_deeply([@$usage{qw(used use_percent)}], [0, 0], 'valid zero used bytes and percentage');
+write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "MemTotal: 1024 kB\nMemAvailable: 2048 kB\n");
+$usage = IPFire::API::System::_memory_info();
+is_deeply([@$usage{qw(used use_percent)}], [undef, undef], 'inconsistent availability is unknown');
+write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "MemTotal: 0 kB\nMemAvailable: 0 kB\n");
+$usage = IPFire::API::System::_memory_info();
+is_deeply([@$usage{qw(used use_percent)}], [undef, undef], 'zero total cannot produce a percentage');
+write_fixture($ENV{IPFIRE_API_MEMINFO_FILE}, "MemTotal: 1024 kB\nMemFree: 32 kB\n");
+$usage = IPFire::API::System::_memory_info();
+is_deeply([@$usage{qw(used use_percent)}], [undef, undef], 'missing MemAvailable is not estimated using a different formula');
 my $unknown_cpu = { map { $_ => undef } qw(total idle user nice system idle_raw iowait irq softirq steal guest guest_nice) };
 is_deeply(IPFire::API::System::_cpu_counters(), $unknown_cpu, 'missing proc stat is unavailable');
 write_fixture($ENV{IPFIRE_API_CPU_STAT_FILE}, "cpu 100 20 30 400 50 6 7 8 9 10\ncpu0 1 2 3 4 5 6 7 8 9 10\n");
