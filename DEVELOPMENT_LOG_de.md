@@ -333,13 +333,37 @@ Fehler enthalten `code` und `message`. Hat die Anfrage keine gültige ID, lautet
 | `disk.filesystems` | Lokale Dateisystembelegung pro Mountpoint: `source`, `filesystem_type`, `total`, `used`, `available` (Bytes), `use_percent` sowie `inodes` mit den entsprechenden Anzahlen und Prozentwert. |
 | `disk.devices` | Zähler pro Blockgerät und Partition aus `/proc/diskstats`, nach tatsächlichem Kernelnamen. Dieselben Felder wie `disk.sda`; Sektoren zählen je 512 Bytes, I/O-Zeit in Millisekunden. |
 | `smart` | Letzter SMART-Gesundheitsstatus und verfügbare Messwerte für `/dev/sda` mit `sampled_at` in Unix-Sekunden |
+| `smart_devices` | Ganze Laufwerke nach Kernelname, letzte gültige SMART-Messwerte, `power_state` (active/standby/unknown) sowie `power_state_sampled_at` (Unix-Sekunden). |
+| `disk.raid` | Linux-MD-Verbünde: Name, Level, Zustand, Anzahl konfigurierter und fehlender Laufwerke, Synchronisationsaktion und -fortschritt soweit verfügbar. |
 | `sensors` | Optionale Hardware-Sensorwerte in der Struktur von `sensors -j` |
 
 Fehlende Messwerte erscheinen als `null`. Bei einem System ohne `sda` gilt das für `disk.sda`. Die Werte zum Root-Dateisystem können bis zu fünf Sekunden lang für mehrere Verbindungen wiederverwendet werden.
 
 Dateisystemdaten werden alle 30 Sekunden im Hintergrund erfasst; die normale lokale GNU-`df`-Liste lässt Duplikate und Pseudodateisysteme aus und schließt Netzlaufwerke aus. Nicht verfügbare Daten und nicht unterstützte Inode-Werte sind `null`. Die bisherigen Felder `disk.root` und `disk.sda` bleiben unverändert. Geräte- und Partitionszähler überlappen sich und dürfen nicht pauschal summiert werden.
 
-SMART wird beim Start im Hintergrund abgefragt und danach höchstens einmal pro Stunde, auch nach einem Fehler. Bis zur ersten Messung ist `smart` gleich `null`. Bei späteren Fehlern oder übersprungenen Abfragen bleiben der letzte Messwert und sein Zeitstempel erhalten. `smartctl -n standby` überspringt die Abfrage bei unterstützten Laufwerken im Standby. Soweit verfügbar enthält der Datensatz Temperatur in °C, Betriebsstunden, Einschaltzyklen und die Anzahl der Einträge im SMART-Fehlerprotokoll.
+SMART wird beim Start im Hintergrund und danach höchstens einmal pro Stunde je
+Laufwerk erfasst. Die Geräteübersicht stammt aus `/sys/block`; Partitionen,
+optische Laufwerke, RAM-/Loop-Geräte und MD-Verbünde sind keine SMART-Ziele.
+Direkte ATA-/SATA-Geräte werden nacheinander mit explizitem Gerätetyp und
+`smartctl -n standby,3,5` geprüft. Ohne automatische Geräteerkennung werden
+SMART-Lesezugriffe bei Standby, Schlaf oder nicht unterstützter Zustandsprüfung
+übersprungen. Andere Transportarten (darunter NVMe und USB-Bridges) melden
+`unknown`, ohne sie abzufragen, da dort keine aufweckfreie Zustandsprüfung
+gesichert ist. Bei Standby oder Fehler bleiben die letzten gültigen SMART-Werte
+und deren `sampled_at` erhalten. Der separate Zeitpunkt
+`power_state_sampled_at` kennzeichnet die letzte Zustandsbeobachtung.
+`active` umfasst auch ATA-Idle (drehend) und bezeichnet eine erfolgreiche
+SMART-Messung, `standby` auch Sleep. Das alte Feld `smart` bleibt die letzte
+gültige Messung für `/dev/sda` (oder `null`). Die Messwerte enthalten soweit
+verfügbar Temperatur, Betriebsstunden, Einschaltzyklen und SMART-Fehleranzahl.
+
+Die MD-Übersicht liest ausschließlich die Kernelattribute unter
+`/sys/block/*/md`, ohne Laufwerke zu öffnen oder mdadm aufzurufen. Eine leere
+Liste bedeutet, dass es keine MD-Verbünde gibt; `null` steht für eine nicht
+verfügbare Übersicht. `degraded` zählt fehlende Laufwerke und ist kein Boolean.
+Beim Wiederaufbau beziehungsweise bei einer Synchronisierung erscheinen
+abgeschlossene und gesamte Sektoren sowie `sync_percent`, sofern verfügbar;
+im Ruhezustand wird kein aktueller Fortschritt gemeldet.
 
 Der Daemon verwendet das Ergebnis von `sensors -j` bis zu einer Minute lang für alle Clients. Fehlt das Programm oder liefert es keine verwertbaren Messwerte, fehlt auch das Feld `sensors` in der Antwort.
 
@@ -653,8 +677,8 @@ Der Rundgang auf IPFire Core Update 206 hat diese möglichen Erweiterungen ergeb
 | CPU und Last | Load Average für 1, 5 und 15 Minuten implementiert und auf Core Update 207 geprüft (Live-WebSocket-Ereignis; Werte mit dem Telemetriediagramm bei abweichender Messzeit plausibel). Einzelne CPU-Zeitzähler und Taktfrequenz je logischer CPU in MHz implementiert und auf Core Update 207 geprüft: alle vier logischen CPU-Frequenzen vorhanden; die Einzelzähler ergeben exakt die bisherigen Werte `total` und `idle`. Alle 304 lokalen Tests bestanden. |
 | Arbeitsspeicher | Gemeinsam genutzter Speicher und Swap-Größe, freier und belegter Swap in Bytes implementiert und auf Core Update 207 im Live-WebSocket-Ereignis geprüft. Die Swap-Belegung stimmte mit 48 KiB exakt mit dem Telemetriediagramm überein; RAM-Größe, Cache und Puffer waren plausibel. Die Berechnung des benutzten RAM und seines Prozentwerts vor Übernahme mit der WebUI abgleichen. |
 | Dienste | RSS in Bytes für System- und Add-on-Dienste sowie separater Add-on-Autostart implementiert anhand der Datenquellen der Core-207-WebUI (`VmRSS`, `addonctrl status` und `boot-status`). Bestehende Boolean-Strukturen bleiben kompatibel. Unter Core 207 am 27.12.2026 geprüft: laufende Dienste melden positiven RSS, gestoppte Dienste 0; Transmission meldet RSS und aktiven Autostart. |
-| Laufwerke und Dateisysteme | Speicher- und Inode-Belegung je Mountpoint (`disk.filesystems`) sowie dynamische Blockgeräte-/Partitionszähler (`disk.devices`) implementiert und am 28.12.2026 unter Core 207 im Live-Ereignis geprüft (Root, Boot, EFI und alle vier SATA-Partitionen). Alle 359 lokalen Tests bestanden. Danach den Zustand `active`/`standby` prüfen, ohne Laufwerke dafür zu wecken. Offene SMART-Felder stehen in 7.2. |
-| MD-RAID-Status | Optionales lesendes Monitoring für Linux-Software-RAID prüfen. Je Verbund Name, RAID-Level, Zustand und gegebenenfalls den Fortschritt von Wiederaufbau oder Synchronisierung liefern. Eine leere Liste von einer nicht verfügbaren Statusquelle unterscheiden. |
+| Laufwerke und Dateisysteme | Speicher- und Inode-Belegung je Mountpoint (`disk.filesystems`) sowie dynamische Blockgeräte-/Partitionszähler (`disk.devices`) implementiert und am 28.12.2026 unter Core 207 im Live-Ereignis geprüft (Root, Boot, EFI und alle vier SATA-Partitionen). Alle 359 lokalen Tests bestanden. Dynamische direkte ATA-/SATA-SMART-Abfragen und expliziter Zustand `active`/`standby`/`unknown` mit Standby-Schutz implementiert; aktive SATA-Platte und alter SMART-Datensatz am 28.12.2026 live unter Core 207 geprüft. Standby und nicht unterstützte Abfragen mit Testdaten geprüft. Andere Transportarten bleiben ohne sichere Zustandsprüfung unbekannt. Offene SMART-Felder stehen in 7.2. |
+| MD-RAID-Status | Lesendes Linux-MD-Monitoring über sysfs implementiert: Name, RAID-Level, Zustand, Anzahl fehlender Laufwerke und Wiederaufbau-/Synchronisationsfortschritt. Leere Liste am 28.12.2026 live unter Core 207 geprüft; fehlende Quelle, degradierte Verbünde und Wiederaufbau mit Testdaten geprüft. Alle 383 lokalen Tests bestanden. |
 | Netzwerkdiagnose | Aktuelle Anzahl und Limit der Conntrack-Einträge als `network.conntrack` implementiert und am 27.12.2026 per Live-WebSocket-Ereignis unter Core Update 207 geprüft. Alle 344 lokalen Tests bestanden. Die vorhandene Quelle der Gateway-Latenz und die Kategorien und Einheiten der Firewall-Zähler abgleichen. Routenflags wie `linkdown` prüfen. |
 | Verbindungen | Nach Anzahl und Limit auch aggregierte Conntrack-Zahlen nach Protokoll oder Zustand prüfen. Den Bedarf an einzelnen Einträgen klären und Filter, Ergebnisgrenzen und Berechtigungen festlegen, bevor Adressen und Ports ausgegeben werden. |
 | Net-Traffic | Vorhandene Empfangs-, Sende- und Gesamtbytes je Schnittstelle prüfen. Mit Tages- und Monatssummen beginnen und die auf IPFire verfügbaren vnStat-Daten sowie deren Zeitraumgrenzen abgleichen. Fünfminuten- und Stundensummen sowie die Tage mit dem höchsten Datenvolumen bei Bedarf bewerten. |

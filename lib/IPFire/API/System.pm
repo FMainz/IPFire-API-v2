@@ -32,7 +32,7 @@ use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime);
 use IPFire::API::Config qw(get_config);
 use IPFire::API::Diagnostics qw(filesystem_snapshot);
 use IPFire::API::Red qw(red_status);
-use IPFire::API::Smart qw(smart_snapshot);
+use IPFire::API::Smart qw(smart_snapshot smart_devices_snapshot);
 
 our @EXPORT_OK = qw(system_info red_status red_traffic network_interfaces network_traffic network_vlans);
 
@@ -65,8 +65,9 @@ sub system_info {
         load_average   => _load_average(),
         memory         => _memory_info(),
         disk           => { root => _root_usage(), sda => $devices ? $devices->{sda} : undef,
-                            filesystems => filesystem_snapshot(), devices => $devices },
+                            filesystems => filesystem_snapshot(), devices => $devices, raid => _raid_arrays() },
         smart          => smart_snapshot(),
+        smart_devices  => smart_devices_snapshot(),
         (defined($sensors) ? (sensors => $sensors) : ()),
     };
 }
@@ -259,6 +260,38 @@ sub _block_counters {
         $devices{$name} = \%counters;
     }
     return \%devices;
+}
+
+# MD arrays expose their state and resynchronisation progress through sysfs.
+# Read only: no mdadm invocation, device opens, or changes to the array.
+sub _raid_arrays {
+    my $directory = $ENV{IPFIRE_API_BLOCK_DIRECTORY} // '/sys/block';
+    return undef unless opendir(my $dir, $directory);
+    my @arrays;
+    for my $name (sort readdir $dir) {
+        next unless $name =~ /\A[a-zA-Z0-9][a-zA-Z0-9._-]*\z/ && -d "$directory/$name/md";
+        my $base = "$directory/$name/md";
+        my $action = _first_line("$base/sync_action");
+        my ($done, $total);
+        my $progress = _first_line("$base/sync_completed");
+        if (defined($action) && $action ne 'idle' && defined($progress)
+                && $progress =~ /\A([0-9]+)\s*\/\s*([0-9]+)\z/) {
+            ($done, $total) = (0 + $1, 0 + $2);
+        }
+        my $percent = defined($done) && $total > 0 && $done <= $total
+            ? 0 + sprintf('%.2f', 100 * $done / $total) : undef;
+        my $raid_disks = _first_line("$base/raid_disks");
+        my $degraded = _first_line("$base/degraded");
+        push @arrays, {
+            name => $name, level => _first_line("$base/level"),
+            state => _first_line("$base/array_state"),
+            raid_disks => defined($raid_disks) && $raid_disks =~ /\A[0-9]+\z/ ? 0 + $raid_disks : undef,
+            degraded => defined($degraded) && $degraded =~ /\A[0-9]+\z/ ? 0 + $degraded : undef,
+            sync_action => $action, sync_completed_sectors => $done,
+            sync_total_sectors => $total, sync_percent => $percent,
+        };
+    }
+    return \@arrays;
 }
 
 sub _first_line {

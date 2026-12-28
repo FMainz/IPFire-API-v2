@@ -22,6 +22,7 @@ use warnings;
 
 use Digest::SHA qw(sha256_hex);
 use File::Temp qw(tempdir);
+use File::Path qw(make_path);
 use IO::Select;
 use IO::Socket::INET;
 use IO::Socket::SSL;
@@ -96,6 +97,7 @@ local %ENV = (%ENV,
     IPFIRE_API_FIREINFO_FILE => "$tmp/fireinfo.json",
     IPFIRE_API_ETHTOOL_FILE => "$tmp/ethtool",
     IPFIRE_API_SMARTCTL_FILE => "$tmp/smartctl",
+    IPFIRE_API_BLOCK_DIRECTORY => "$tmp/block",
     IPFIRE_API_SENSORS_FILE => "$tmp/sensors",
     IPFIRE_API_LOADAVG_FILE => "$tmp/loadavg",
     IPFIRE_API_CPU_STAT_FILE => "$tmp/cpu-stat",
@@ -285,9 +287,11 @@ case "$1" in
 esac
 ETHTOOL
 chmod 0700, $ENV{IPFIRE_API_ETHTOOL_FILE} or die "Could not enable test ethtool: $!";
+make_path("$tmp/block/sda", "$tmp/ata1/disk", "$tmp/block/nvme0n1/device");
+symlink "$tmp/ata1/disk", "$tmp/block/sda/device" or die "Cannot link SMART fixture: $!";
 write_fixture($ENV{IPFIRE_API_SMARTCTL_FILE}, <<'SMARTCTL');
 #!/bin/sh
-[ "$*" = "-j -n standby -H -A -l error /dev/sda" ] || exit 1
+[ "$*" = "-j -d sat -n standby,3,5 -H -A -l error /dev/sda" ] || exit 1
 echo sample >> "$0.calls"
 while [ ! -f "$0.release" ]; do sleep 0.05; done
 printf '%s\n' '{"smart_status":{"passed":false},"temperature":{"current":38},"power_on_time":{"hours":125},"power_cycle_count":10,"ata_smart_error_log":{"summary":{"count":2}}}'
@@ -557,6 +561,13 @@ check(JSON::PP::is_bool($smart->{health}) && !$smart->{health}
     && $smart->{power_on_hours} == 125 && $smart->{power_cycles} == 10
     && $smart->{errors} == 2 && $smart->{sampled_at} > 0,
     'system.info returns the cached SMART sample including a failed health assessment');
+check($system->{smart_devices}{sda}{power_state} eq 'active'
+    && $system->{smart_devices}{sda}{temperature} == 38
+    && $system->{smart_devices}{nvme0n1}{power_state} eq 'unknown'
+    && !defined($system->{smart_devices}{nvme0n1}{sampled_at}),
+    'per-device SMART state is available without probing unsupported transports');
+check(ref($system->{disk}{raid}) eq 'ARRAY' && !@{$system->{disk}{raid}},
+    'system.info distinguishes no MD arrays from unavailable data');
 check($system->{architecture} eq 'x86_64' && $system->{cpu_model} eq 'Test CPU'
     && $system->{cpu_count} == 4 && $system->{model} eq 'Test router'
     && $system->{vendor} eq 'Test vendor' && JSON::PP::is_bool($system->{virtual})

@@ -21,6 +21,7 @@ use strict;
 use warnings;
 use Test::More;
 use File::Temp qw(tempdir);
+use File::Path qw(make_path);
 use IPFire::API::Diagnostics ();
 use IPFire::API::System ();
 
@@ -64,4 +65,32 @@ is_deeply($devices->{sda}, { reads => 10, sectors_read => 40, writes => 20,
 is($devices->{nvme0n1}{io_in_progress}, 1, 'NVMe I/O progress');
 is($devices->{mmcblk0}{reads}, 0, 'zero counter is valid');
 is($devices->{'dm-0'}, undef, 'bad device counters isolated');
+local $ENV{IPFIRE_API_BLOCK_DIRECTORY} = "$dir/block";
+is(IPFire::API::System::_raid_arrays(), undef, 'unavailable RAID source');
+make_path("$dir/block/sda");
+is_deeply(IPFire::API::System::_raid_arrays(), [], 'available source with no arrays');
+my $md = "$dir/block/md0/md";
+make_path($md);
+sub raid_field {
+    my ($field, $value) = @_;
+    open my $h, '>', "$md/$field" or die $!;
+    print {$h} "$value\n";
+    close $h;
+}
+raid_field('level', 'raid1');
+raid_field('array_state', 'active');
+raid_field('raid_disks', 2);
+raid_field('degraded', 1);
+raid_field('sync_action', 'recover');
+raid_field('sync_completed', '125 / 500');
+is_deeply(IPFire::API::System::_raid_arrays(), [{
+    name => 'md0', level => 'raid1', state => 'active', raid_disks => 2,
+    degraded => 1, sync_action => 'recover', sync_completed_sectors => 125,
+    sync_total_sectors => 500, sync_percent => 25
+}], 'degraded RAID1 and rebuild progress');
+raid_field('sync_action', 'idle');
+raid_field('degraded', 0);
+my ($array) = @{IPFire::API::System::_raid_arrays()};
+is($array->{degraded}, 0, 'not degraded');
+is($array->{sync_percent}, undef, 'idle array has no active sync progress');
 done_testing();

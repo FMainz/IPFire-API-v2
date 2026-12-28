@@ -412,20 +412,36 @@ Use `{"id":"info-1","method":"system.info"}` for system information. This method
 | `disk.filesystems` | Local filesystem usage keyed by mount point: `source`, `filesystem_type`, `total`, `used`, `available` (bytes), `use_percent` and an `inodes` object with the corresponding entry counts and percentage. |
 | `disk.devices` | Per-device and per-partition counters from `/proc/diskstats`, keyed by the actual kernel name. Same fields as `disk.sda`; sector size is 512 bytes, I/O time is milliseconds. |
 | `smart` | Cached SMART health and supported readings for `/dev/sda`, with `sampled_at` in Unix seconds |
+| `smart_devices` | Whole-device inventory keyed by kernel name, last valid SMART metrics, `power_state` (active/standby/unknown) and `power_state_sampled_at` (Unix seconds). |
+| `disk.raid` | Linux MD array inventory: name, level, state, configured disk count, degraded disk count, sync action and progress where available. |
 | `sensors` | Optional hardware readings with the original `sensors -j` structure |
 
 Unavailable readings are `null`. For example, `disk.sda` is `null` when the system has no `sda` device.
 Root filesystem readings may be shared for up to five seconds across connections.
 Filesystem data is sampled in the background every 30 seconds; the normal local GNU `df` inventory omits duplicates and dummy filesystems, and excludes remote mounts. Unavailable data is `null`; unsupported inode counts are `null`. The legacy `disk.root` and `disk.sda` are unchanged. Device and partition counters overlap and must not be summed indiscriminately.
 
-SMART is sampled in the background at startup and then at most once per hour,
-including after a failed check. `smart` is `null` until a sample is available.
-Later failed or skipped checks retain the last reading and its timestamp.
-The sensor uses `smartctl -n standby` to skip checks in standby where supported.
-It reports temperature in °C, power-on hours, power cycles and the SMART error-log
-count when available.
-The daemon shares one `sensors -j` result across clients for up to a minute.
-The `sensors` field is omitted if the command is unavailable or returns no usable readings.
+SMART is sampled in the background at startup and then at most once per hour
+per device. The device inventory comes from `/sys/block`; partitions, optical
+drives, RAM/loop devices and MD arrays are not SMART targets. Direct ATA/SATA
+devices are probed sequentially with explicit device types and
+`smartctl -n standby,3,5`, avoiding device-type autodetection and exiting
+before SMART reads if the power mode is unsupported or the device sleeps.
+Other transports (including NVMe and USB bridges) are reported as `unknown`
+without probing, because a non-waking power-state check is not established.
+The previous valid SMART sample and its `sampled_at` timestamp are retained
+on standby or probe failure. The separate `power_state_sampled_at` timestamp
+identifies the most recent state observation. `active` includes ATA idle
+(spinning) and denotes a successful SMART sample; `standby` includes sleep.
+The legacy `smart` remains the last successful sample of `/dev/sda` (or
+`null`). The metrics include temperature, power-on hours, power cycles and
+SMART error log count where available.
+
+The MD inventory is read only from the kernel's `/sys/block/*/md` attributes,
+without opening disks or invoking mdadm. An empty array indicates no MD
+arrays; `null` indicates an unavailable inventory. Degraded disk count is
+`degraded`, not a boolean. Rebuild/resync progress reports completed and
+total sectors and `sync_percent` only when available; idle arrays have no
+current progress.
 
 Use `{"id":"traffic-1","method":"red.traffic"}` to read the cumulative RED receive and transmit byte counters. The method requires the `monitoring` role and accepts no parameters. It uses the interface named in `/var/ipfire/red/iface` and reads the same Linux counters as `api.cgi`.
 
@@ -857,8 +873,8 @@ The review of IPFire Core Update 206 identified these additions. Agree on the da
 | CPU and load | 1-, 5- and 15-minute load averages implemented and verified on Core Update 207 (live WebSocket event; values consistent with the telemetry chart at a different sampling time). Individual CPU time counters and frequency per logical CPU in MHz implemented and verified on Core Update 207: all four logical CPU frequencies returned; individual counters reproduce the legacy `total` and `idle`. The local test suite passed all 304 tests. |
 | Memory | Shared memory and swap totals, free space and usage in bytes implemented and verified in a live WebSocket event on Core Update 207; swap usage matched the telemetry chart at 48 KiB. Total RAM, cache and buffers were consistent. Compare how the WebGUI calculates used RAM and its percentage before adding corresponding fields. |
 | Services | RSS in bytes for system and add-on services and add-on autostart implemented using the Core 207 WebGUI process sources (`VmRSS`, `addonctrl status` and `boot-status`). Existing boolean service structures remain compatible. Verified on Core 207 (2026-12-27): running services return positive RSS, stopped services return zero, and Transmission reports RSS and enabled autostart. |
-| Disks and filesystems | Implemented mount-point space and inode usage (`disk.filesystems`) and dynamic block-device/partition counters (`disk.devices`); verified live on Core 207 (2026-12-28), including root, boot, EFI and all four SATA partitions. 359 local tests passed. Then assess active/standby status without waking disks. See 7.2 for missing SMART fields. |
-| MD RAID status | Evaluate optional read-only Linux software RAID monitoring. Report array name, RAID level, health and rebuild or resync progress where available. Distinguish an empty array inventory from an unavailable status source. |
+| Disks and filesystems | Implemented mount-point space and inode usage (`disk.filesystems`) and dynamic block-device/partition counters (`disk.devices`); verified live on Core 207 (2026-12-28), including root, boot, EFI and all four SATA partitions. 359 local tests passed. Dynamic direct ATA/SATA SMART inventory and explicit active/standby/unknown state implemented with standby-safe probing; active SATA and legacy SMART output verified live on Core 207 (2026-12-28). Standby/unsupported cases tested with fixtures. Other transports remain unknown without safe power-state detection. See 7.2 for missing SMART fields. |
+| MD RAID status | Implemented read-only Linux MD monitoring via sysfs, reporting array name, RAID level, state, degraded disk count and rebuild/resync progress. Empty inventory verified live on Core 207 (2026-12-28); degraded and rebuild cases tested with fixtures. All 383 local tests passed. |
 | Network diagnostics | Implemented the current Conntrack entry count and limit as `network.conntrack`; verified in the live WebSocket event on Core Update 207 (2026-12-27). All 344 local tests passed. Check the existing gateway latency source and the firewall counter categories and units. Consider emitting route flags such as `linkdown`. |
 | Connections | Consider aggregate Conntrack counts by protocol or state as a follow-up to count and limit. Evaluate whether clients need individual entries and define filters, result limits and permissions before exposing addresses and ports. |
 | Net-Traffic | Evaluate existing per-interface receive, transmit and total bytes, starting with daily and monthly totals. Check the vnStat data available on IPFire and its period boundaries. Consider five-minute and hourly totals, and rank the highest-traffic days only if clients need them. |
