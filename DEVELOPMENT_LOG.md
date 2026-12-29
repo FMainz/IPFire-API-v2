@@ -566,8 +566,17 @@ matching event report `count` and `limit` from the kernel's
 `nf_conntrack_count` and `nf_conntrack_max` counters. Both are entry counts,
 not byte counts. Missing or invalid values are individually `null`; zero
 is valid. The event reports an initial sample and then about every five
-seconds, under the Java client's **Netzwerk** filter. No individual
-connections, addresses or ports are exposed.
+seconds, under the Java client's **Netzwerk** filter. In addition, `breakdown` contains an independent background sample every
+30 seconds from IPFire's WebUI helper `/usr/local/bin/getconntracktable`:
+`sampled_at` (Unix seconds), `total` (entries read), `by_protocol`,
+`by_family`, `tcp_states`, and `reply_status` (`reply_seen` or `unreplied`).
+Omitted categories in a valid sample have zero entries; unrecognized
+protocol numbers use `protocol_N` and unavailable TCP states use `unknown`.
+The protocol sum equals `breakdown.total`, not necessarily the separately
+sampled live `count`. Missing source, error, timeout (3 s), more than 262144
+entries or age >90 s yield `breakdown: null`. A successful empty table has
+`total: 0` and empty count maps. No individual connections, addresses or
+ports are exposed.
 
 ### Subscribe to monitoring events
 
@@ -891,7 +900,7 @@ The review of IPFire Core Update 206 identified these additions. Agree on the da
 | Disks and filesystems | Implemented mount-point space and inode usage (`disk.filesystems`) and dynamic block-device/partition counters (`disk.devices`); verified live on Core 207 (2026-12-28), including root, boot, EFI and all four SATA partitions. 359 local tests passed. Dynamic direct ATA/SATA SMART inventory and explicit active/standby/unknown state implemented with standby-safe probing; active SATA and legacy SMART output verified live on Core 207 (2026-12-28). Standby/unsupported cases tested with fixtures. Other transports remain unknown without safe power-state detection. See 7.2 for missing SMART fields. |
 | MD RAID status | Implemented read-only Linux MD monitoring via sysfs, reporting array name, RAID level, state, degraded disk count and rebuild/resync progress. Empty inventory verified live on Core 207 (2026-12-28); degraded and rebuild cases tested with fixtures. All 383 local tests passed. |
 | Network diagnostics | Implemented the current Conntrack entry count and limit as `network.conntrack`; verified in the live WebSocket event on Core Update 207 (2026-12-27). All 344 local tests passed. IPv4 gateway latency implemented as network.gateway_latency using Telemetry, with an optional cached one-hop tracepath fallback; live-tested on Core 207 (2026-12-28). Firewall sources report packet and byte counters by rule comment; verify their installed databases and units before exposing them. Implemented route flags such as `linkdown` and `onlink`; all 463 local tests passed. Live Core 207 test passed on 2026-12-29: ORANGE route reported `linkdown`, other routes had empty flag lists; IPsec table was empty. |
-| Connections | Consider aggregate Conntrack counts by protocol or state as a follow-up to count and limit. Evaluate whether clients need individual entries and define filters, result limits and permissions before exposing addresses and ports. |
+| Connections | Implemented aggregate Conntrack counts by protocol, IPv4/IPv6, TCP state and reply status in `network.conntrack.breakdown`. Native WebUI source, bounded background sampling; live Core 207 test passed on 2026-12-29: 625 entries (333 TCP, 291 UDP, 1 ICMP). TCP state, address family and reply status counts agree with the corresponding totals. All 477 local tests passed. Evaluate whether clients need individual entries and define filters, result limits and permissions before exposing addresses and ports. |
 | Net-Traffic | Evaluate existing per-interface receive, transmit and total bytes, starting with daily and monthly totals. Check the vnStat data available on IPFire and its period boundaries. Consider five-minute and hourly totals, and rank the highest-traffic days only if clients need them. |
 | OpenVPN statistics | Evaluate active roadwarrior session count and configured site-to-site tunnel name and state. Keep zero active sessions distinguishable from unavailable data. Evaluate session duration and byte counts when populated views are available. |
 | Hardware sensors | Compare the ACPI thermal zones shown in the WebGUI with `system.info.sensors` on IPFire. Add readings for zones missing from the current sensor output. |

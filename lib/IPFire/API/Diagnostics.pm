@@ -54,10 +54,73 @@ sub _conntrack_counter {
 
 sub network_conntrack {
     my $directory = $ENV{IPFIRE_API_CONNTRACK_DIRECTORY} // '/proc/sys/net/netfilter';
+    my $breakdown = $snapshot->{conntrack_breakdown};
+    my $now = time();
+    $breakdown = undef if $breakdown && ($now < $breakdown->{sampled_at}
+        || $now - $breakdown->{sampled_at} > 90);
     return {
         count => _conntrack_counter("$directory/nf_conntrack_count"),
         limit => _conntrack_counter("$directory/nf_conntrack_max"),
+        breakdown => $breakdown,
     };
+}
+
+# IPFire's connections.cgi uses this read-only helper to expose the kernel's
+# /proc/net/nf_conntrack. Aggregate the stream in the background without
+# storing, logging, or returning addresses, ports or individual records.
+my %conntrack_protocols = (
+    1 => 'icmp', 2 => 'igmp', 4 => 'ipip', 6 => 'tcp', 17 => 'udp',
+    33 => 'dccp', 41 => 'ipv6', 47 => 'gre', 50 => 'esp', 51 => 'ah',
+    58 => 'icmpv6', 132 => 'sctp', 136 => 'udplite',
+);
+my %tcp_states = map { $_ => 1 } qw(NONE SYN_SENT SYN_RECV ESTABLISHED
+    FIN_WAIT CLOSE_WAIT LAST_ACK TIME_WAIT CLOSE SYN_SENT2);
+use constant CONNTRACK_MAX_RECORDS => 262144;
+
+sub _aggregate_conntrack {
+    my ($reader, $max_records) = @_;
+    my (%protocol, %family, %tcp, %reply);
+    my $total = 0;
+    local $! = 0;
+    while (defined(my $line = <$reader>)) {
+        return undef if ++$total > $max_records || length($line) > 4096;
+        # The numeric L4 protocol is authoritative even when Linux prints
+        # "unknown". Offloaded entries can omit the numeric timeout.
+        return undef unless $line =~ /\A\s*(ipv4|ipv6)\s+(2|10)\s+[a-z0-9_-]+\s+([0-9]{1,3})\s+(.*)\buse=[0-9]+\s*\n\z/;
+        my ($af, $afnum, $number, $rest) = ($1, $2, 0 + $3, $4);
+        return undef if $number > 255 || ($af eq 'ipv4' ? $afnum != 2 : $afnum != 10)
+            || $rest !~ /(?:^|\s)src=\S+\s+dst=\S+(?:\s|$)/;
+        my $name = $conntrack_protocols{$number} // "protocol_$number";
+        ++$protocol{$name};
+        ++$family{$af};
+        ++$reply{$rest =~ /(?:^|\s)\[UNREPLIED\](?:\s|$)/ ? 'unreplied' : 'reply_seen'};
+        if ($number == 6) {
+            my ($state) = $rest =~ /\A(?:[0-9]+\s+)?([A-Z0-9_]+)\s+/;
+            ++$tcp{defined($state) && $tcp_states{$state} ? $state : 'unknown'};
+        }
+    }
+    return undef if $!;
+    return { total => $total, by_protocol => \%protocol, by_family => \%family,
+        tcp_states => \%tcp, reply_status => \%reply };
+}
+
+sub _conntrack_breakdown {
+    my ($now) = @_;
+    my $helper = $ENV{IPFIRE_API_CONNTRACK_TABLE_FILE} // '/usr/local/bin/getconntracktable';
+    return undef unless -x $helper && -x '/usr/bin/timeout';
+    # Fixed command, limited runtime and maximum rows; partial or failed
+    # downloads are never represented as a successful aggregate.
+    my $pid = open my $reader, '-|';
+    return undef unless defined $pid;
+    if ($pid == 0) {
+        open STDERR, '>', '/dev/null' or POSIX::_exit(1);
+        exec '/usr/bin/timeout', '-k', '0.5', '3', $helper or POSIX::_exit(1);
+    }
+    my $result = _aggregate_conntrack($reader, CONNTRACK_MAX_RECORDS);
+    my $ok = close $reader;
+    return undef unless $result && $ok;
+    $result->{sampled_at} = $now;
+    return $result;
 }
 
 sub certificates_status {
@@ -408,6 +471,7 @@ sub poll_diagnostics {
             neighbors => _neighbors($ip), routes => _routes($ip, 'main'),
             ipsec_routes => _routes($ip, '220'), certificates => certificate_status(),
             filesystems => _filesystems(), ipv4_addresses => _ipv4_addresses($ip),
+            conntrack_breakdown => _conntrack_breakdown(time()),
         };
         ($data->{gateway_latency}, $data->{gateway_latency_attempt}) =
             _gateway_latency_sample($ip, $snapshot->{gateway_latency_attempt}, time(), $now);

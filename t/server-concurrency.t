@@ -91,6 +91,7 @@ local %ENV = (%ENV,
     IPFIRE_API_DF_FILE => "$tmp/df",
     IPFIRE_API_DISKSTATS_FILE => "$tmp/diskstats",
     IPFIRE_API_CONNTRACK_DIRECTORY => "$tmp/conntrack",
+    IPFIRE_API_CONNTRACK_TABLE_FILE => "$tmp/getconntracktable",
     IPFIRE_API_GATEWAY_RRD_FILE => "$tmp/gateway.rrd",
     IPFIRE_API_RRDTOOL_FILE => "$tmp/rrdtool",
     IPFIRE_API_TRACEPATH_TARGET_FILE => "$tmp/no-target",
@@ -135,6 +136,12 @@ RRD
 chmod 0700, "$tmp/rrdtool" or die $!;
 write_fixture("$tmp/conntrack/nf_conntrack_count", "1234");
 write_fixture("$tmp/conntrack/nf_conntrack_max", "262144");
+write_fixture("$tmp/getconntracktable", <<'CT');
+#!/bin/sh
+echo 'ipv4 2 tcp 6 300 ESTABLISHED src=192.0.2.1 dst=198.51.100.1 sport=1234 dport=443 src=198.51.100.1 dst=192.0.2.1 sport=443 dport=1234 [ASSURED] use=1'
+echo 'ipv6 10 udp 17 20 src=2001:db8::1 dst=2001:db8::2 sport=123 dport=456 [UNREPLIED] src=2001:db8::2 dst=2001:db8::1 sport=456 dport=123 use=1'
+CT
+chmod 0700, "$tmp/getconntracktable" or die $!;
 symlink $cert, "$tmp/ovpn/servercert.pem" or die "Could not link server certificate: $!";
 write_fixture("$tmp/ovpn/index.txt", join("\n",
     "V\t491231120000Z\t\t0003\tunknown\t/CN=server",
@@ -867,9 +874,20 @@ my $neighbors = $wildcard_events{'network.neighbors'}{neighbors};
 check($json->encode($neighbors) eq $json->encode([{
     address => '192.0.2.9', device => 'green0', mac_address => '12:34:56:78:9a:bc', state => 'stale',
 }]), 'neighbors report current kernel IPv4 entries');
-check($json->encode($wildcard_events{'network.conntrack'}) eq $json->encode({
-    count => 1234, limit => 262144,
-}), 'conntrack event reports current entry count and configured limit');
+my $ct = $wildcard_events{'network.conntrack'};
+check($ct->{count} == 1234 && $ct->{limit} == 262144,
+    'conntrack event preserves current entry count and configured limit');
+my $expected_ct_breakdown = {total => 2, by_protocol => {tcp => 1, udp => 1},
+    by_family => {ipv4 => 1, ipv6 => 1}, tcp_states => {ESTABLISHED => 1},
+    reply_status => {reply_seen => 1, unreplied => 1}};
+my $ct_breakdown = $ct->{breakdown};
+check(ref($ct_breakdown) eq 'HASH' && defined($ct_breakdown->{sampled_at})
+    && $json->encode({map { $_ => $ct_breakdown->{$_} } grep { $_ ne 'sampled_at' } keys %$ct_breakdown})
+        eq $json->encode($expected_ct_breakdown), 'conntrack event contains only aggregated snapshot data');
+print {$subscriber} api_request('conntrack-query', 'network.conntrack') or die "Could not query conntrack";
+my $ct_query = read_response($subscriber, 'conntrack query');
+check($json->encode($ct_query->{result}{breakdown}) eq $json->encode($ct_breakdown),
+    'network.conntrack method returns the same cached aggregate');
 my $gateway_latency = $wildcard_events{'network.gateway_latency'};
 check($gateway_latency->{telemetry}{loss_percent} == 100
     && !defined($gateway_latency->{telemetry}{latency_ms})

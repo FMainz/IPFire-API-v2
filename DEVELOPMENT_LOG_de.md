@@ -434,7 +434,19 @@ das gleichnamige Ereignis liefern `count` und `limit` aus den Kernel-Zählern
 Einträgen, keine Byte-Angaben. Fehlende oder ungültige Werte sind einzeln
 `null`; 0 ist gültig. Das Ereignis liefert den ersten Datensatz und danach
 etwa alle fünf Sekunden eine Aktualisierung unter dem Java-Filter **Netzwerk**.
-Einzelne Verbindungen, Adressen oder Ports werden nicht ausgegeben.
+Zusätzlich enthält `breakdown` alle 30 Sekunden einen unabhängigen, im
+Hintergrund aggregierten Datenbestand aus IPFires WebUI-Hilfsprogramm
+`/usr/local/bin/getconntracktable`: `sampled_at` (Unix-Sekunden), `total`
+(gelesene Einträge), `by_protocol`, `by_family`, `tcp_states` und
+`reply_status` (`reply_seen` oder `unreplied`). Nicht aufgeführte Kategorien
+einer gültigen Messung haben null Einträge (0); unbekannte Protokollnummern
+werden als `protocol_N` und fehlende TCP-Zustände als `unknown` gezählt.
+Die Summe der Protokolle entspricht `breakdown.total`, nicht unbedingt dem
+separat erfassten Live-Zähler `count`. Bei fehlender Quelle, Fehler,
+Zeitlimit (3 s), mehr als 262144 Einträgen oder Alter >90 s ist
+`breakdown` gleich `null`. Eine erfolgreich gelesene leere Tabelle ergibt
+`total: 0` und leere Zählobjekte. Einzelne Verbindungen, Adressen oder
+Ports werden nicht ausgegeben.
 
 ### Monitoring-Ereignisse abonnieren
 
@@ -696,7 +708,7 @@ Der Rundgang auf IPFire Core Update 206 hat diese möglichen Erweiterungen ergeb
 | Laufwerke und Dateisysteme | Speicher- und Inode-Belegung je Mountpoint (`disk.filesystems`) sowie dynamische Blockgeräte-/Partitionszähler (`disk.devices`) implementiert und am 28.12.2026 unter Core 207 im Live-Ereignis geprüft (Root, Boot, EFI und alle vier SATA-Partitionen). Alle 359 lokalen Tests bestanden. Dynamische direkte ATA-/SATA-SMART-Abfragen und expliziter Zustand `active`/`standby`/`unknown` mit Standby-Schutz implementiert; aktive SATA-Platte und alter SMART-Datensatz am 28.12.2026 live unter Core 207 geprüft. Standby und nicht unterstützte Abfragen mit Testdaten geprüft. Andere Transportarten bleiben ohne sichere Zustandsprüfung unbekannt. Offene SMART-Felder stehen in 7.2. |
 | MD-RAID-Status | Lesendes Linux-MD-Monitoring über sysfs implementiert: Name, RAID-Level, Zustand, Anzahl fehlender Laufwerke und Wiederaufbau-/Synchronisationsfortschritt. Leere Liste am 28.12.2026 live unter Core 207 geprüft; fehlende Quelle, degradierte Verbünde und Wiederaufbau mit Testdaten geprüft. Alle 383 lokalen Tests bestanden. |
 | Netzwerkdiagnose | Aktuelle Anzahl und Limit der Conntrack-Einträge als `network.conntrack` implementiert und am 27.12.2026 per Live-WebSocket-Ereignis unter Core Update 207 geprüft. Alle 344 lokalen Tests bestanden. IPv4-Gateway-Latenz als network.gateway_latency mit Telemetry und optionaler zwischengespeicherter Ein-Hop-Tracepath-Ersatzmessung implementiert und unter Core 207 im Live-Test geprüft (28.12.2026). Firewall-Quellen erfassen Pakete und Bytes nach Regelkommentar; installierte Datenbanken und Einheiten vor Ausgabe prüfen. Routenflags wie `linkdown` und `onlink` implementiert; alle 463 lokalen Tests bestanden. Live-Test unter Core 207 am 29.12.2026 erfolgreich: ORANGE-Route mit `linkdown`, übrige Routen mit leeren Flag-Listen; IPsec-Tabelle leer. |
-| Verbindungen | Nach Anzahl und Limit auch aggregierte Conntrack-Zahlen nach Protokoll oder Zustand prüfen. Den Bedarf an einzelnen Einträgen klären und Filter, Ergebnisgrenzen und Berechtigungen festlegen, bevor Adressen und Ports ausgegeben werden. |
+| Verbindungen | Aggregierte Conntrack-Zahlen nach Protokoll, IPv4/IPv6, TCP-Zustand und gesehenen Antworten in `network.conntrack.breakdown` implementiert. Native WebUI-Datenquelle, zeitlich und mengenmäßig begrenzte Hintergrundmessung; Live-Test unter Core 207 am 29.12.2026 erfolgreich; 625 Einträge (333 TCP, 291 UDP, 1 ICMP). Summen der TCP-Zustände, Adressfamilien und Antwortzustände stimmen überein. Alle 477 lokalen Tests bestanden. Den Bedarf an einzelnen Einträgen klären und Filter, Ergebnisgrenzen und Berechtigungen festlegen, bevor Adressen und Ports ausgegeben werden. |
 | Net-Traffic | Vorhandene Empfangs-, Sende- und Gesamtbytes je Schnittstelle prüfen. Mit Tages- und Monatssummen beginnen und die auf IPFire verfügbaren vnStat-Daten sowie deren Zeitraumgrenzen abgleichen. Fünfminuten- und Stundensummen sowie die Tage mit dem höchsten Datenvolumen bei Bedarf bewerten. |
 | OpenVPN-Statistiken | Anzahl aktiver Roadwarrior-Sitzungen sowie Name und Zustand konfigurierter Standorttunnel prüfen. Null aktive Sitzungen von fehlenden Daten unterscheiden. Sitzungsdauer und Bytezähler anhand gefüllter Ansichten bewerten. |
 | Hardwaresensoren | Die ACPI-Thermalzonen der WebUI mit `system.info.sensors` auf IPFire vergleichen. Messwerte für fehlende Zonen ergänzen. |
