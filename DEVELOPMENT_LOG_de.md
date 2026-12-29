@@ -456,11 +456,14 @@ Zur Überwachung der RED-Schnittstelle das Ereignis `red.status` abonnieren.
 {"id":"watch-red","method":"events.subscribe","params":{"event":"red.status"}}
 ```
 
-Der Daemon sendet nach der Abo-Bestätigung eine Momentaufnahme und prüft danach etwa alle fünf Sekunden auf Änderungen an Status, Verbindungsbeginn, Profil, WAN-IPv4-Adresse, Hostname, aktive WAN-Schnittstelle oder Gateway. Mit `{"id":"red-now","method":"red.status"}` kann ein Client mit der Rolle `monitoring` jederzeit eine aktuelle Momentaufnahme abrufen.
+Der Daemon sendet nach der Abo-Bestätigung eine Momentaufnahme und prüft danach etwa alle fünf Sekunden auf Änderungen an Status, Verbindungsbeginn, Profil, WAN-IPv4-Adresse, Hostname, aktive WAN-Schnittstelle, Gateway oder aktivierten DynDNS-Namen. Mit `{"id":"red-now","method":"red.status"}` kann ein Client mit der Rolle `monitoring` jederzeit eine aktuelle Momentaufnahme abrufen.
 
 ```json
-{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test","wan_device":"ppp0","gateway_ip":"192.0.2.1"}}
+{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test","wan_device":"ppp0","gateway_ip":"192.0.2.1","dyndns_names":["host.example.test"]}}
 ```
+
+`dyndns_names` enthält die aktivierten, normalisierten und sortierten DynDNS-Namen aus IPFire (auch bei getrenntem RED). `[]` bedeutet keine aktivierten Namen, `null` bedeutet Konfiguration nicht lesbar. Keine Zugangsdaten, keine DNS-Abfrage, keine Aussage zum Synchronisationsstatus. Änderungen lösen ein neues RED-Ereignis aus.
+
 
 Der Status lautet `connected`, solange die IPFire-Markierungsdatei `red/active` existiert. Bei `red/keepconnected` und laufendem `pppd` ohne aktive Verbindung lautet er `connecting`. Die weiteren Zustände lauten `disconnected` und `unknown`. `connected_since` enthält die Änderungszeit der Markierungsdatei in Unix-Sekunden. `duration` gibt die Verbindungsdauer zum Zeitpunkt der Abfrage in Sekunden an. Die laufende Zeit allein löst kein neues Ereignis aus. `profile` stammt aus den PPP-Einstellungen. `external_ip` ist die IPv4-Adresse der RED-Verbindung, die auch hinter NAT liegen kann. Der Daemon löst `external_hostname` im Hintergrund auf. Solange kein Name vorliegt, ist der Wert `null`. `wan_device` benennt die aktive RED-Schnittstelle aus
 `red/iface` (bei PPPoE gegebenenfalls verschieden vom physischen RED-Port).
@@ -757,7 +760,7 @@ Abgleich anhand der lokalen CGI-Quellen und der [IPFire-Dokumentation zum Menü 
 | IPsec (`vpnmain.cgi`) | `services.status.vpn` meldet den IKE-Dienstzustand. Optional je konfiguriertem Tunnel Name, Aktivierung und Zustand der ausgehandelten Verbindung lesen. IPsec-Routen sind über `network.routes` bereits verfügbar. |
 | WireGuard (`wireguard.cgi`) | V2 liefert keinen Peer-Status. Pro Peer Anzeigename, Zeitpunkt des letzten Handshakes und Bytezähler prüfen. Ein älterer Handshake ist als Messwert auszugeben. Für eine Statusanzeige deren Zeitgrenze festlegen. |
 | OpenVPN (`ovpnmain.cgi`) | Roadwarrior-Dienst und Clientzertifikate sind über `services.status` und `certificates.status` abgedeckt. Sitzungszahlen und Zustand der Standorttunnel stehen in 7.6. Bei Bedarf Ablaufdaten der Server- und CA-Zertifikate prüfen. |
-| Dynamisches DNS (`ddns.cgi`) | Für konfigurierte Einträge Aktivierung, Provider, Status und Zeitpunkt des letzten Aktualisierungsversuchs prüfen, soweit die Quelle diese Felder liefert. Zugangsdaten bleiben geschützt. |
+| Dynamisches DNS (`ddns.cgi`) | Aktivierte DynDNS-Namen aus `/var/ipfire/ddns/config` werden als `red.status.dyndns_names` ausgegeben; ohne WIO, ohne Zugangsdaten. Die Namen sind unabhängig vom Verbindungszustand und keine Aussage über DNS-Synchronisation. Alle 457 lokalen Tests bestanden; aktivierte Namen am 29.12.2026 per Live-WebSocket unter Core Update 207 verifiziert. Für konfigurierte Einträge Aktivierung, Provider, Status und Zeitpunkt des letzten Aktualisierungsversuchs prüfen, soweit die Quelle diese Felder liefert. Zugangsdaten bleiben geschützt. |
 | Zeitserver (`time.cgi`) | `services.status.ntp` meldet den Laufzustand. Synchronisationszustand und Zeitpunkt der letzten Synchronisierung ergänzen, soweit zuverlässig verfügbar. |
 | Dienstgüte / QoS (`qos.cgi`) | Optional Aktivierung, konfigurierten Up- und Downlink sowie Bytes und verworfene Pakete je Klasse erfassen, sofern die Laufzeitquelle diese Werte liefert. Klassendiagramme gehören zum Verlaufsabruf aus 7.6. |
 | ExtraHD (`extrahd.cgi`) | Erkannten und eingehängten Datenträgern Mountpoints und Zustand zuordnen. Belegung je Mountpoint ist bereits in 7.6 vorgemerkt. Ein- und Aushängen erst bei Bedarf als Verwaltungsoperation bewerten. |

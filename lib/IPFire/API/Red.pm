@@ -64,7 +64,40 @@ sub red_status {
         wan_device => $gateway->{wan_device},
         gateway_ip => $gateway->{gateway_ip},
         external_hostname => defined($address) ? _external_hostname($address) : undef,
+        dyndns_names => _dyndns_names(),
     };
+}
+
+# IPFire's ddns.cgi stores provider, host, domain, proxy, wildcard,
+# login, password/token, enabled and optional server in comma-separated
+# rows. Only the enabled names are allowed into the API response.
+# This is configuration, not a DNS resolution or synchronization check.
+sub _dyndns_names {
+    my $path = $ENV{IPFIRE_API_DDNS_FILE} // '/var/ipfire/ddns/config';
+    open my $file, '<', $path or return undef;
+    my %names;
+    while (my $line = <$file>) {
+        $line =~ s/\r?\n\z//;
+        next if $line =~ /\A\s*(?:#|\z)/;
+        my @fields = split /,/, $line, -1;
+        next unless (@fields == 8 || @fields == 9) && $fields[7] eq 'on';
+        my ($provider, $host, $domain) = @fields[0, 1, 2];
+        next unless length($provider) && length($host);
+        # Namecheap uses @ for the zone apex. Wildcard names remain
+        # distinguishable from ordinary configured hosts.
+        my $wildcard = $host eq '*';
+        my $apex = $host eq '@' && $provider eq 'namecheap.com';
+        next if ($wildcard || $apex) && !length($domain);
+        my $name = $wildcard || $apex ? $domain
+            : length($domain) ? "$host.$domain" : $host;
+        $name =~ s/\.\z//;
+        next unless length($name) && length($name) <= 253 - ($wildcard ? 2 : 0);
+        my @labels = split /\./, $name, -1;
+        next if grep { !/\A[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\z/ } @labels;
+        $names{lc(($wildcard ? '*.' : '') . $name)} = 1;
+    }
+    return undef unless close $file;
+    return [sort keys %names];
 }
 
 # Also used by background diagnostics without triggering a reverse DNS lookup.

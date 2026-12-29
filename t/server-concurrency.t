@@ -71,6 +71,7 @@ local %ENV = (%ENV,
     IPFIRE_API_NETWORK_SETTINGS_FILE => "$tmp/network.json",
     IPFIRE_API_ETHERNET_SETTINGS_FILE => "$tmp/ethernet.settings",
     IPFIRE_API_RED_DIRECTORY => "$tmp/red",
+    IPFIRE_API_DDNS_FILE => "$tmp/ddns.config",
     IPFIRE_API_IPV4_ROUTE_FILE => "$tmp/ipv4-routes",
     IPFIRE_API_PPP_SETTINGS_FILE => "$tmp/ppp.settings",
     IPFIRE_API_PROC_DIRECTORY => "$tmp/proc",
@@ -278,6 +279,7 @@ lease 192.0.2.10 {
   client-hostname "incomplete";
 LEASES
 write_fixture("$tmp/red/iface", 'ppp0');
+write_fixture("$tmp/ddns.config", "test.example,alpha,example.test,off,off,login,secret,on,\ntest.example,disabled,example.test,off,off,login,secret,off,");
 write_fixture("$statistics/rx_bytes", '9007199254740993');
 write_fixture("$statistics/tx_bytes", '0');
 write_fixture("$tmp/net/red0/statistics/rx_bytes", '123');
@@ -704,7 +706,7 @@ my $red_initial = read_response($subscriber, 'initial RED state');
 my $red_inactive = {
     status => 'disconnected', connected_since => undef, duration => 0, duration_text => '',
     profile => 'VDSL 100', external_ip => undef, external_hostname => undef,
-    wan_device => undef, gateway_ip => undef,
+    wan_device => undef, gateway_ip => undef, dyndns_names => ['alpha.example.test'],
 };
 check($json->encode($red_initial) eq $json->encode({
     event => 'red.status', data => $red_inactive,
@@ -761,6 +763,15 @@ for my $connection ([$first, 'first'], [$second, 'second'], [$orange, 'orange'])
     check_pong($socket, $id);
 }
 
+write_fixture("$tmp/ddns.config", "test.example,beta,example.test,off,off,login,secret,on,");
+my $ddns_change = read_response($subscriber, 'RED DynDNS change');
+check($ddns_change->{event} eq 'red.status'
+    && $json->encode($ddns_change->{data}{dyndns_names}) eq $json->encode(['beta.example.test'])
+    && $ddns_change->{data}{external_hostname} eq 'gateway.example.test'
+    && $ddns_change->{data}{gateway_ip} eq '192.0.2.1'
+    && $ddns_change->{data}{connected_since} == $connected_since,
+    'RED publishes a changed DynDNS name without a connection change or leaking credentials');
+write_fixture("$tmp/ddns.config", "test.example,alpha,example.test,off,off,login,secret,on,");
 route_fixture('192.0.2.2');
 my $gateway_change = read_response($subscriber, 'RED gateway change');
 check($gateway_change->{event} eq 'red.status' && $gateway_change->{data}{gateway_ip} eq '192.0.2.2',

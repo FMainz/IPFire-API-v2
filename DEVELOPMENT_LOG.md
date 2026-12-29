@@ -601,8 +601,11 @@ Get a fresh snapshot at any time with the parameterless method
 `{"id":"red-now","method":"red.status"}` (requires the `monitoring` role).
 
 ```json
-{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test","wan_device":"ppp0","gateway_ip":"192.0.2.1"}}
+{"event":"red.status","data":{"status":"connected","connected_since":1795383000,"duration":3661,"duration_text":"1h 1m 1s","profile":"VDSL 100","external_ip":"192.0.2.42","external_hostname":"gateway.example.test","wan_device":"ppp0","gateway_ip":"192.0.2.1","dyndns_names":["host.example.test"]}}
 ```
+
+`dyndns_names` lists the enabled, normalized and sorted IPFire DynDNS names even when RED is disconnected. `[]` means no enabled names; `null` means the configuration cannot be read. No credentials, DNS queries or synchronization status are exposed. A change triggers a new RED event.
+
 
 The status is `connected` while IPFire's active marker exists and
 `connecting` if only the keepconnected marker and a running `pppd` are
@@ -952,7 +955,7 @@ The review uses the local CGI sources and the [IPFire Services menu documentatio
 | IPsec (`vpnmain.cgi`) | `services.status.vpn` reports the IKE service state. Evaluate reading the name, enablement and negotiated connection state per configured tunnel. `network.routes` already exposes IPsec routes. |
 | WireGuard (`wireguard.cgi`) | V2 has no peer status. Evaluate the peer display name, last handshake timestamp and byte counters. Report the timestamp as observed and define a time threshold for any status indicator. |
 | OpenVPN (`ovpnmain.cgi`) | `services.status` and `certificates.status` already cover the roadwarrior service and client certificates. Session counts and site-to-site tunnel states are tracked in 7.6. Evaluate server and CA certificate expiry if needed. |
-| Dynamic DNS (`ddns.cgi`) | Evaluate enablement, provider, result and timestamp of the last update attempt per configured entry where the source exposes them. Keep credentials private. |
+| Dynamic DNS (`ddns.cgi`) | Enabled DynDNS names from `/var/ipfire/ddns/config` are exposed as `red.status.dyndns_names`, without WIO or credentials. Names are configuration, independent of connection state or DNS synchronization. All 457 local tests passed; the enabled names were verified in the live WebSocket event on Core Update 207 (2026-12-29). Evaluate enablement, provider, result and timestamp of the last update attempt per configured entry where the source exposes them. Keep credentials private. |
 | Time server (`time.cgi`) | `services.status.ntp` reports the daemon state. Add synchronization status and last synchronization time where a reliable source provides them. |
 | Quality of Service (`qos.cgi`) | Optionally report enablement, configured uplink and downlink, and bytes and dropped packets by class where available from the runtime source. Class graphs belong to the historical metrics work in 7.6. |
 | ExtraHD (`extrahd.cgi`) | Relate detected and mounted devices to mount points and mount status. Filesystem usage by mount point is tracked in 7.6. Evaluate mounting and unmounting as management operations if needed. |
