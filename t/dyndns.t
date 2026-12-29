@@ -67,4 +67,26 @@ is(decode_json(handle_request($req, $status, 0, sub {}))->{error}{code}, 'access
 ok(event_allowed($monitoring, 'red.status') && !event_allowed($status, 'red.status'), 'event permissions preserved');
 write_config('provider.test,inactive,example.test,off,off,login,password,off,');
 is_deeply(red_status()->{dyndns_names}, [], 'disabled entries alone produce empty array');
+# Core Update 208's ddns.cgi retains enabled at index 7 and adds an
+# optional nsupdate server at index 8. Wildcard and Namecheap apex names
+# are stored as "*" and "@" in the host field, respectively.
+write_config(
+    'nsupdate,host,example.test,off,off,tsig-key,tsig-secret,on,dns-server.example.test',
+    'nsupdate,*,wildcard.example,off,off,tsig-key,tsig-secret,on,dns-server.example.test',
+    'namecheap.com,@,apex.example,off,off,login,password,on,',
+    'nsupdate,default,example.test,off,off,tsig-key,tsig-secret,on,',
+    'nsupdate,disabled,example.test,off,off,tsig-key,tsig-secret,off,dns-server.example.test',
+    'provider.test,legacy,example.test,off,off,login,password,on',
+);
+my $core208_expected = ['*.wildcard.example', 'apex.example', 'default.example.test',
+    'host.example.test', 'legacy.example.test'];
+is_deeply(red_status()->{dyndns_names}, $core208_expected,
+    'Core 208 server field, wildcard, apex, disabled entry and legacy format coexist');
+my $core208_reply = handle_request($req, $monitoring, 0, sub {});
+is_deeply(decode_json($core208_reply)->{result}{dyndns_names}, $core208_expected,
+    'Core 208 names also returned through the API method');
+unlike($core208_reply, qr/dns-server\.example\.test|tsig-key|tsig-secret|password|nsupdate/,
+    'Core 208 update server, provider and credentials never published');
+is_deeply(event_data('red.status')->{dyndns_names}, $core208_expected,
+    'Core 208 names also returned through event data');
 done_testing();
