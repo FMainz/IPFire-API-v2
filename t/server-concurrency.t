@@ -156,7 +156,7 @@ case "$*" in
     '-4 -j neigh show')
         echo '[{"dst":"192.0.2.9","dev":"green0","lladdr":"12:34:56:78:9A:BC","state":["STALE"]}]' ;;
     '-4 -j route show table main')
-        echo '[{"dst":"default","gateway":"192.0.2.1","dev":"red0","protocol":"static","metric":10}]' ;;
+        echo '[{"dst":"default","gateway":"192.0.2.1","dev":"red0","protocol":"static","metric":10,"flags":["linkdown","onlink"]}]' ;;
     '-4 -j route show table 220')
         echo 'Error: ipv4: FIB table does not exist.' >&2; exit 2 ;;
     *) exit 1 ;;
@@ -881,11 +881,16 @@ check($gateway_query->{result}{telemetry}{loss_percent} == 100
 my $routes = $wildcard_events{'network.routes'};
 my $expected_routes = {
     routes => [{ type => 'unicast', destination => 'default', via => '192.0.2.1', device => 'red0',
-        protocol => 'static', scope => undef, source => undef, metric => 10, table => 'main' }],
+        protocol => 'static', scope => undef, source => undef, metric => 10, table => 'main',
+        flags => ['linkdown', 'onlink'] }],
     ipsec_routes => [],
 };
 check($json->encode($routes) eq $json->encode($expected_routes),
-    'routes report the main table and an absent IPsec table as empty');
+    'routes report kernel flags and an absent IPsec table as empty');
+print {$subscriber} api_request('routes-query', 'network.routes') or die "Could not query routes";
+my $routes_query = read_response($subscriber, 'routes query');
+check($json->encode($routes_query->{result}) eq $json->encode($expected_routes),
+    'network.routes request reports the same route flags as the event');
 print "# Routes returned: ", $json->encode($routes), "\n"
     if $json->encode($routes) ne $json->encode($expected_routes);
 my $filesystems = $wildcard_events{'system.info'}{disk}{filesystems};

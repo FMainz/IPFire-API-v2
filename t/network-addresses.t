@@ -72,4 +72,25 @@ is_deeply(IPFire::API::Diagnostics::_ipv4_addresses($ip), {
     red0 => [], orange0 => undef
 }, 'active addresses, prefix lengths, invalid entries and unknown distinct from empty');
 is(IPFire::API::Diagnostics::_ipv4_addresses("$dir/missing"), undef, 'unavailable address command');
+write_file($ip, <<'IP');
+#!/bin/sh
+case "$*" in
+    '-4 -j route show table main')
+        echo '[{"dst":"default","flags":["onlink","linkdown"]},{"dst":"192.0.2.0/24","flags":[]},{"dst":"198.51.100.0/24"},{"dst":"203.0.113.0/24","flags":"linkdown"},{"dst":"198.18.0.0/15","flags":[null]},{"dst":"10.0.0.0/8","flags":["future_flag"],"nexthops":[{"dev":"green0","flags":["linkdown"]},{"dev":"orange0","flags":[]}]}]' ;;
+    '-4 -j route show table 220')
+        echo '[{"dst":"10.1.0.0/16","flags":["onlink"]}]' ;;
+    *) exit 1 ;;
+esac
+IP
+chmod 0700, $ip;
+my $route_rows = IPFire::API::Diagnostics::_routes($ip, 'main');
+is_deeply([map { $_->{flags} } @$route_rows],
+    [['onlink', 'linkdown'], [], undef, undef, undef, ['future_flag']],
+    'route flags preserve known and future values, distinguish empty and unavailable');
+is_deeply($route_rows->[5]{nexthops},
+    [{dev => 'green0', flags => ['linkdown']}, {dev => 'orange0', flags => []}],
+    'multipath next-hop flags remain intact');
+is_deeply(IPFire::API::Diagnostics::_routes($ip, '220')->[0]{flags},
+    ['onlink'], 'IPsec table also reports flags');
+is(IPFire::API::Diagnostics::_routes("$dir/missing", 'main'), undef, 'unavailable routes remain null');
 done_testing();

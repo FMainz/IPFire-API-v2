@@ -361,6 +361,11 @@ sub _routes {
             via => $row->{gateway} // $row->{via}, device => $row->{dev},
             protocol => $row->{protocol}, scope => $row->{scope}, source => $row->{prefsrc},
             metric => $row->{metric}, table => $table eq '220' ? 220 : 'main',
+            # Keep the flags reported by iproute2 (e.g. linkdown, onlink).
+            # An absent flag list is unknown, not proof of an active link.
+            flags => ref($row->{flags}) eq 'ARRAY'
+                && !(grep { !defined($_) || ref($_) } @{$row->{flags}})
+                ? $row->{flags} : undef,
         );
         # Keep the kernel's next-hop details for multipath routes.
         $route{nexthops} = $row->{nexthops} if ref($row->{nexthops}) eq 'ARRAY';
