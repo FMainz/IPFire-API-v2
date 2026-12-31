@@ -27,7 +27,7 @@ use JSON::PP;
 
 use IPFire::API::Backups qw(backups_list);
 use IPFire::API::DHCP qw(dhcp_leases);
-use IPFire::API::Diagnostics qw(network_neighbors network_routes network_conntrack network_gateway_latency network_traffic_volume certificates_status);
+use IPFire::API::Diagnostics qw(network_neighbors network_routes network_conntrack network_gateway_latency network_traffic_volume vpn_openvpn certificates_status);
 use IPFire::API::NetworkConfig qw(network_dns network_hosts);
 use IPFire::API::Pakfire qw(updates_status);
 use IPFire::API::Services qw(services_status addons_status);
@@ -46,6 +46,7 @@ my %events = (
     'network.hosts' => \&network_hosts,
     'network.traffic' => \&network_traffic,
     'network.traffic_volume' => \&network_traffic_volume,
+    'vpn.openvpn' => \&vpn_openvpn,
     'network.vlans' => \&network_vlans,
     'network.neighbors' => \&network_neighbors,
     'network.routes' => \&network_routes,
@@ -68,6 +69,7 @@ my %methods = (
     'network.hosts' => ['monitoring.read', \&network_hosts],
     'network.traffic' => ['monitoring.read', \&network_traffic],
     'network.traffic_volume' => ['monitoring.read', \&network_traffic_volume],
+    'vpn.openvpn' => ['monitoring.read', \&vpn_openvpn],
     'network.vlans' => ['monitoring.read', \&network_vlans],
     'network.neighbors' => ['monitoring.read', \&network_neighbors],
     'network.routes' => ['monitoring.read', \&network_routes],

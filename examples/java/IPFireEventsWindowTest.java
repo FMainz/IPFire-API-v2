@@ -54,6 +54,7 @@ final class IPFireEventsWindowTest {
             JCheckBox addons = findBox(window, "Add-ons");
             JCheckBox traffic = findBox(window, "Verkehr");
             JCheckBox network = findBox(window, "Netzwerk");
+            JCheckBox vpn = findBox(window, "VPN");
             check(all.isSelected() && shows(window, "future.event"), "Wildcard selected by default");
             services.doClick(0);
             addons.doClick(0);
@@ -63,13 +64,15 @@ final class IPFireEventsWindowTest {
             network.doClick(0);
             check(shows(window, "network.gateway_latency"), "Gateway latency included in the network filter");
             check(shows(window, "network.conntrack"), "Conntrack included in the network filter");
+            vpn.doClick(0);
+            check(shows(window, "vpn.openvpn"), "VPN filter");
             traffic.doClick(0);
             check(shows(window, "network.traffic") && shows(window, "red.traffic") && shows(window, "network.traffic_volume"), "Grouped events");
             services.doClick(0);
             check(!shows(window, "services.status") && shows(window, "addons.status"), "Independent deselection");
             check(window.showsMessage("{\"id\":\"watch-all\",\"result\":{\"event\":\"*\"}}"), "Response always visible");
             all.doClick(0);
-            check(!services.isSelected() && !addons.isSelected() && !traffic.isSelected() && !network.isSelected(), "Wildcard resets individual filters");
+            check(!services.isSelected() && !addons.isSelected() && !traffic.isSelected() && !network.isSelected() && !vpn.isSelected(), "Wildcard resets individual filters");
             check(shows(window, "system.info") && shows(window, "future.event"), "Wildcard restored");
             all.doClick(0);
             check(!shows(window, "system.info") && window.showsMessage("----- Verbunden -----"), "No events selected; connection messages visible");

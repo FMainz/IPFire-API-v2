@@ -76,6 +76,8 @@ When starting `ipfire-api-daemon.pl` directly, set `IPFIRE_API_LOG_FILE` to use 
 
 `network.traffic_volume` (method and event, permission `monitoring.read`) reads stored vnStat byte counts in a bounded background query. `interfaces` is keyed by vnStat interface names, with `day`, `month`, `total`, `updated_at`, `age_seconds`, `stale`, and `calendar_basis`. Day and month identify their calendar period and vnStat period start; absent current periods are `null`, measured zeros remain zero. The database may retain removed interfaces; updates older than ten minutes are marked stale. Monthly period boundaries are those provided by vnStat. Never add PPPoE, VLAN and physical interface counters; choose the WAN interface shown as `wan_device` in `red.status`. Live counters are unchanged.
 
+`vpn.openvpn` (method and event, permission `monitoring.read`) reports current Roadwarrior sessions from IPFire’s OpenVPN status-version 3 file. `roadwarrior.server_running`, `active_sessions`, `status_at` and `sessions` distinguish a stopped server, a running server with no clients, and an unavailable/stale status file. Each session includes the certificate common name, optional username, VPN IPv4/IPv6 address, remote endpoint, bytes received/sent from the server’s perspective, connection start, duration at the source timestamp and data channel cipher. `net_to_net` lists configured site-to-site connection names, enabled/running flags and tunnel state; the read-only OpenVPN management state query is bounded, and unavailable states are unknown. No credentials or keys are returned; no tunnels are created, stopped or reconfigured. Diagnostics are sampled in the background about every 30 seconds; data older than 90 seconds is not presented as current.
+
 ### Optional gateway latency fallback
 
 The monitoring method/event `network.gateway_latency` reads IPFire Telemetry's stored IPv4 gateway RTT, standard deviation (milliseconds) and loss (percent). The original sample and its age remain visible, even if stale; the selected RTT is null when no valid measurement is available. If a fresh sample reports 100% loss and RED is connected, a local administrator can enable an independent one-hop UDP tracepath fallback by writing a numeric IPv4 address beyond the gateway into `/etc/sysconfig/ipfire-api-v2.tracepath-target` (one line, root-managed). No target is selected by default. The route and replying first hop must match the RED gateway. Attempts are bounded and cached for five minutes; removing the file disables the fallback on the next background sample. The method and event expose the selected source and timestamp plus separate Telemetry and tracepath data. Tracepath RTT does not replace the original packet-loss value or determine RED status.
@@ -110,6 +112,7 @@ The monitoring method/event `network.gateway_latency` reads IPFire Telemetry's s
 │           ├── NetworkConfig.pm
 │           ├── NetworkPolicy.pm
 │           ├── NetworkSettings.pm
+│           ├── OpenVPN.pm
 │           ├── Pakfire.pm
 │           ├── Protocol.pm
 │           ├── Red.pm
@@ -148,6 +151,7 @@ Perl looks for a module such as `IPFire::API::Server` at `IPFire/API/Server.pm` 
 | `NetworkConfig.pm` | Reads DNS settings and static hosts |
 | `NetworkPolicy.pm` | Checks allowed client networks |
 | `NetworkSettings.pm` | Validates and stores listener zone selections |
+| `OpenVPN.pm` | Read-only Roadwarrior and site-to-site VPN status |
 | `Pakfire.pm` | Reads package data, update status and the reboot marker |
 | `Protocol.pm` | Dispatches JSON requests and subscriptions |
 | `Red.pm` | Collects RED/WAN connection status |

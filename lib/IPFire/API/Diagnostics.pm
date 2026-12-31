@@ -31,8 +31,9 @@ use Socket qw(AF_INET inet_pton);
 
 use IPFire::API::Certificates qw(certificate_status);
 use IPFire::API::Red qw(red_gateway_context);
+use IPFire::API::OpenVPN qw(openvpn_sample openvpn_view);
 
-our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack network_gateway_latency network_traffic_volume certificates_status filesystem_snapshot ipv4_addresses_snapshot poll_diagnostics stop_diagnostics);
+our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack network_gateway_latency network_traffic_volume vpn_openvpn certificates_status filesystem_snapshot ipv4_addresses_snapshot poll_diagnostics stop_diagnostics);
 
 my $snapshot = {};
 my $next_sample = 0;
@@ -272,6 +273,8 @@ sub _vnstat_view {
     }
     return { source => 'vnstat', sampled_at => $data->{sampled_at}, interfaces => \%interfaces };
 }
+
+sub vpn_openvpn { return openvpn_view($snapshot->{openvpn}, time()); }
 
 sub network_traffic_volume { return _vnstat_view($snapshot->{traffic_volume}, time()); }
 
@@ -596,6 +599,7 @@ sub poll_diagnostics {
             filesystems => _filesystems(), ipv4_addresses => _ipv4_addresses($ip),
             conntrack_breakdown => _conntrack_breakdown(time()),
             traffic_volume => _vnstat_sample(time()),
+            openvpn => openvpn_sample(time()),
         };
         ($data->{gateway_latency}, $data->{gateway_latency_attempt}) =
             _gateway_latency_sample($ip, $snapshot->{gateway_latency_attempt}, time(), $now);

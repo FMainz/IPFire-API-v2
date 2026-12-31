@@ -76,6 +76,8 @@ Beim direkten Start von `ipfire-api-daemon.pl` legt `IPFIRE_API_LOG_FILE` die Pr
 
 `network.traffic_volume` (Methode und Ereignis, Berechtigung `monitoring.read`) liest die gespeicherten vnStat-Bytewerte über eine begrenzte Hintergrundabfrage. `interfaces` enthält die vnStat-Schnittstellennamen mit `day`, `month`, `total`, `updated_at`, `age_seconds`, `stale` und `calendar_basis`. Tages- und Monatsfelder nennen ihre Kalenderperiode und den von vnStat gelieferten Periodenbeginn; fehlende aktuelle Perioden sind `null`, gemessene Nullwerte bleiben 0. Die Datenbank kann entfernte Schnittstellen enthalten; Daten älter als zehn Minuten sind als veraltet gekennzeichnet. Die Monatsgrenzen folgen den von vnStat gelieferten Perioden. PPPoE, VLAN und physische Schnittstellen niemals addieren; für WAN den in `red.status` genannten `wan_device` auswählen. Live-Zähler bleiben unverändert.
 
+`vpn.openvpn` (Methode und Ereignis, Berechtigung `monitoring.read`) meldet aktuelle Roadwarrior-Sitzungen aus IPFires OpenVPN-Statusdatei (Format 3). `roadwarrior.server_running`, `active_sessions`, `status_at` und `sessions` unterscheiden einen gestoppten Server, einen laufenden Server ohne Clients und fehlende/veraltete Statusdaten. Pro Sitzung: Zertifikatsname, optionaler Benutzername, VPN-IPv4/IPv6, Gegenstelle, empfangene/gesendete Bytes aus Serversicht, Verbindungsbeginn, Sitzungsdauer zum Quellzeitpunkt und Datenkanal-Verschlüsselung. `net_to_net` listet konfigurierte Standorttunnel mit Name, Aktivierung, Prozess- und Verbindungszustand. Die rein lesende OpenVPN-Management-Abfrage ist zeitlich begrenzt; unbekannte Zustände bleiben unbekannt. Keine Zugangsdaten/Schlüssel, keine Änderung an Tunneln. Hintergrundabfrage etwa alle 30 Sekunden, Daten älter als 90 Sekunden werden nicht als aktuell ausgegeben.
+
 ### Optionale Ersatzmessung der Gateway-Latenz
 
 Die Monitoring-Methode bzw. das Ereignis `network.gateway_latency` liest aus IPFire-Telemetry die IPv4-Gateway-Latenz, Standardabweichung (Millisekunden) und den Paketverlust (Prozent). Der ursprüngliche Messwert und sein Alter bleiben sichtbar, auch wenn er veraltet ist; ohne gültige Messung ist die ausgewählte RTT null. Meldet eine aktuelle Messung 100 % Verlust und RED ist verbunden, kann der lokale Administrator eine eigene UDP-Tracepath-Messung mit einem Hop aktivieren: eine numerische IPv4-Zieladresse hinter dem Gateway in `/etc/sysconfig/ipfire-api-v2.tracepath-target` eintragen (eine Zeile, root-verwaltet). Ohne Konfiguration wird kein Ziel automatisch verwendet. Route und antwortender erster Hop müssen zum RED-Gateway passen. Die begrenzten Messversuche werden fünf Minuten zwischengespeichert; Entfernen der Datei deaktiviert sie beim nächsten Hintergrundlauf. Die API liefert Messmethode und Zeitstempel sowie separat Telemetry- und Tracepath-Daten. Die Tracepath-Latenz ersetzt weder den ursprünglichen Paketverlust noch entscheidet sie über den RED-Verbindungsstatus.
@@ -110,6 +112,7 @@ Die Monitoring-Methode bzw. das Ereignis `network.gateway_latency` liest aus IPF
 │           ├── NetworkConfig.pm
 │           ├── NetworkPolicy.pm
 │           ├── NetworkSettings.pm
+│           ├── OpenVPN.pm
 │           ├── Pakfire.pm
 │           ├── Protocol.pm
 │           ├── Red.pm
@@ -148,6 +151,7 @@ Perl sucht ein Modul wie `IPFire::API::Server` relativ zu `/usr/local/lib` unter
 | `NetworkConfig.pm` | Liest DNS-Einstellungen und statische Hosts |
 | `NetworkPolicy.pm` | Prüft erlaubte Client-Netze |
 | `NetworkSettings.pm` | Validiert und speichert die Auswahl der Listener-Zonen |
+| `OpenVPN.pm` | Lesender Status von Roadwarrior und Standorttunneln |
 | `Pakfire.pm` | Liest Paketdaten, Update-Status und den Neustart-Hinweis |
 | `Protocol.pm` | Ordnet JSON-Anfragen und Abos den API-Methoden zu |
 | `Red.pm` | Erfasst den RED-/WAN-Verbindungsstatus |

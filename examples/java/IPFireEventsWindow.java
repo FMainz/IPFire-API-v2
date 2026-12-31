@@ -104,6 +104,7 @@ final class IPFireEventsWindow extends JPanel {
     private final JCheckBox servicesTopic = new JCheckBox("Dienste");
     private final JCheckBox addonsTopic = new JCheckBox("Add-ons");
     private final JCheckBox updatesTopic = new JCheckBox("Updates");
+    private final JCheckBox vpnTopic = new JCheckBox("VPN");
     private final JCheckBox diagnosticsTopic = new JCheckBox("Zertifikate, Backups");
     private transient WebSocket socket;
     private transient IPFireEvents.EventListener connectedListener;
@@ -227,9 +228,9 @@ final class IPFireEventsWindow extends JPanel {
         JPanel topics = new JPanel(new GridBagLayout());
         topics.setBorder(BorderFactory.createTitledBorder("Ereignisse anzeigen"));
         JCheckBox[] individualTopics = {systemTopic, redTopic, trafficTopic, networkTopic,
-            dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic};
+            dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic, vpnTopic};
         JCheckBox[] options = {allTopics, systemTopic, redTopic, trafficTopic, networkTopic,
-            dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic};
+            dhcpTopic, servicesTopic, addonsTopic, updatesTopic, diagnosticsTopic, vpnTopic};
         for (int i = 0; i < options.length; i++) {
             GridBagConstraints position = new GridBagConstraints();
             position.gridx = i % 5;
@@ -262,6 +263,7 @@ final class IPFireEventsWindow extends JPanel {
         servicesTopic.setToolTipText("services.status");
         addonsTopic.setToolTipText("addons.status");
         updatesTopic.setToolTipText("updates.status");
+        vpnTopic.setToolTipText("vpn.openvpn");
         diagnosticsTopic.setToolTipText("certificates.status, backups.list");
 
         JScrollPane scroller = new JScrollPane(
@@ -380,6 +382,7 @@ final class IPFireEventsWindow extends JPanel {
                 || event.equals("network.neighbors") || event.equals("network.routes")
                 || event.equals("network.conntrack") || event.equals("network.gateway_latency")))
             || (dhcpTopic.isSelected() && event.equals("dhcp.leases"))
+            || (vpnTopic.isSelected() && event.equals("vpn.openvpn"))
             || (servicesTopic.isSelected() && event.equals("services.status"))
             || (addonsTopic.isSelected() && event.equals("addons.status"))
             || (updatesTopic.isSelected() && event.equals("updates.status"))
