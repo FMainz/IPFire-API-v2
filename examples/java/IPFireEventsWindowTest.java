@@ -64,7 +64,7 @@ final class IPFireEventsWindowTest {
             check(shows(window, "network.gateway_latency"), "Gateway latency included in the network filter");
             check(shows(window, "network.conntrack"), "Conntrack included in the network filter");
             traffic.doClick(0);
-            check(shows(window, "network.traffic") && shows(window, "red.traffic"), "Grouped events");
+            check(shows(window, "network.traffic") && shows(window, "red.traffic") && shows(window, "network.traffic_volume"), "Grouped events");
             services.doClick(0);
             check(!shows(window, "services.status") && shows(window, "addons.status"), "Independent deselection");
             check(window.showsMessage("{\"id\":\"watch-all\",\"result\":{\"event\":\"*\"}}"), "Response always visible");

@@ -256,7 +256,7 @@ final class IPFireEventsWindow extends JPanel {
         }
         systemTopic.setToolTipText("system.info");
         redTopic.setToolTipText("red.status");
-        trafficTopic.setToolTipText("network.traffic, red.traffic");
+        trafficTopic.setToolTipText("network.traffic, network.traffic_volume, red.traffic");
         networkTopic.setToolTipText("network.interfaces, network.dns, network.hosts, network.vlans, network.neighbors, network.routes, network.conntrack, network.gateway_latency");
         dhcpTopic.setToolTipText("dhcp.leases");
         servicesTopic.setToolTipText("services.status");
@@ -374,7 +374,7 @@ final class IPFireEventsWindow extends JPanel {
         String event = eventName(message);
         return event == null || (systemTopic.isSelected() && event.equals("system.info"))
             || (redTopic.isSelected() && event.equals("red.status"))
-            || (trafficTopic.isSelected() && (event.equals("network.traffic") || event.equals("red.traffic")))
+            || (trafficTopic.isSelected() && (event.equals("network.traffic") || event.equals("network.traffic_volume") || event.equals("red.traffic")))
             || (networkTopic.isSelected() && (event.equals("network.interfaces")
                 || event.equals("network.dns") || event.equals("network.hosts") || event.equals("network.vlans")
                 || event.equals("network.neighbors") || event.equals("network.routes")

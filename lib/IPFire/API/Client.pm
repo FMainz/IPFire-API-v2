@@ -39,7 +39,7 @@ use constant WRITE_TIMEOUT => 5;
 use constant READ_SIZE => 8192;
 use constant EVENT_INTERVAL => 5;
 use constant SLOW_EVENT_INTERVAL => 60;
-my %slow_events = map { $_ => 1 } qw(system.info network.interfaces dhcp.leases network.gateway_latency);
+my %slow_events = map { $_ => 1 } qw(system.info network.interfaces dhcp.leases network.gateway_latency network.traffic_volume);
 my %change_events = map { $_ => 1 } qw(
     red.status services.status addons.status updates.status network.dns network.hosts
     network.vlans network.neighbors network.routes certificates.status backups.list

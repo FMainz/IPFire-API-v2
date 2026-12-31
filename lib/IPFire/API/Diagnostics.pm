@@ -26,13 +26,13 @@ use Errno qw(EINTR);
 use Exporter 'import';
 use File::Temp;
 use JSON::PP qw(encode_json decode_json);
-use POSIX qw(WNOHANG);
+use POSIX qw(WNOHANG strftime);
 use Socket qw(AF_INET inet_pton);
 
 use IPFire::API::Certificates qw(certificate_status);
 use IPFire::API::Red qw(red_gateway_context);
 
-our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack network_gateway_latency certificates_status filesystem_snapshot ipv4_addresses_snapshot poll_diagnostics stop_diagnostics);
+our @EXPORT_OK = qw(network_neighbors network_routes network_conntrack network_gateway_latency network_traffic_volume certificates_status filesystem_snapshot ipv4_addresses_snapshot poll_diagnostics stop_diagnostics);
 
 my $snapshot = {};
 my $next_sample = 0;
@@ -151,6 +151,129 @@ sub _command_timeout {
     return unless defined($size) && length($output) <= 262144;
     return ($output, $ok, $status);
 }
+
+# vnStat is IPFire's Net-Traffic data source. JSON schema 2 reports bytes.
+# Read the compact summary in the existing background worker, not on demand
+# per WebSocket client. Period dates and database update times are independent
+# of the live kernel counters. Do not combine PPP, VLAN and physical interfaces.
+use constant VNSTAT_MAX_AGE => 600;
+use constant VNSTAT_MAX_INTERFACES => 256;
+
+sub _vnstat_uint {
+    my ($v, $maximum) = @_;
+    return undef if !defined($v) || ref($v) || $v !~ /\A(?:0|[1-9][0-9]{0,18})\z/;
+    return undef if length($v) > length($maximum)
+        || (length($v) == length($maximum) && "$v" gt "$maximum");
+    return 0 + $v;
+}
+
+sub _vnstat_bytes {
+    my ($row) = @_;
+    return undef unless ref($row) eq 'HASH';
+    my $max = 9223372036854775807;
+    my $rx = _vnstat_uint($row->{rx}, $max);
+    my $tx = _vnstat_uint($row->{tx}, $max);
+    return undef unless defined($rx) && defined($tx) && $rx <= $max - $tx;
+    return { rx_bytes => $rx, tx_bytes => $tx, total_bytes => $rx + $tx };
+}
+
+sub _vnstat_date {
+    my ($date, $day) = @_;
+    return undef unless ref($date) eq 'HASH';
+    my $y = _vnstat_uint($date->{year}, 9999);
+    my $m = _vnstat_uint($date->{month}, 12);
+    return undef unless $y && $m;
+    return sprintf('%04d-%02d', $y, $m) unless $day;
+    my $d = _vnstat_uint($date->{day}, 31);
+    return $d ? sprintf('%04d-%02d-%02d', $y, $m, $d) : undef;
+}
+
+sub _vnstat_basis {
+    my ($updated, $stamp) = @_;
+    return undef unless defined($stamp) && ref($updated->{time}) eq 'HASH';
+    my $date = _vnstat_date($updated->{date}, 1);
+    my $hour = _vnstat_uint($updated->{time}{hour}, 23);
+    my $min = _vnstat_uint($updated->{time}{minute}, 59);
+    return undef unless $date && defined($hour) && defined($min);
+    my $label = sprintf('%s %02d:%02d', $date, $hour, $min);
+    # vnStat can use UTC instead of local time. Infer the actual calendar
+    # convention from the persisted timestamp and its matching date/time.
+    return 'local' if strftime('%Y-%m-%d %H:%M', localtime($stamp)) eq $label;
+    return 'utc' if strftime('%Y-%m-%d %H:%M', gmtime($stamp)) eq $label;
+    return undef;
+}
+
+sub _parse_vnstat {
+    my ($output, $now) = @_;
+    my $raw = eval { JSON::PP->new->max_depth(16)->decode($output) };
+    return undef unless ref($raw) eq 'HASH' && defined($raw->{jsonversion})
+        && !ref($raw->{jsonversion}) && $raw->{jsonversion} eq '2'
+        && ref($raw->{interfaces}) eq 'ARRAY' && @{$raw->{interfaces}} <= VNSTAT_MAX_INTERFACES;
+    my %interfaces;
+    for my $iface (@{$raw->{interfaces}}) {
+        return undef unless ref($iface) eq 'HASH' && defined($iface->{name})
+            && !ref($iface->{name}) && $iface->{name} =~ /\A[A-Za-z0-9_.:-]{1,15}\z/
+            && !exists($interfaces{$iface->{name}}) && ref($iface->{traffic}) eq 'HASH';
+        my $updated = ref($iface->{updated}) eq 'HASH' ? $iface->{updated} : {};
+        my $stamp = _vnstat_uint($updated->{timestamp}, 253402300799);
+        my $entry = { updated_at => $stamp, calendar_basis => _vnstat_basis($updated, $stamp),
+            total => _vnstat_bytes($iface->{traffic}{total}) };
+        for my $period (qw(day month)) {
+            my $rows = $iface->{traffic}{$period};
+            return undef unless ref($rows) eq 'ARRAY' && @$rows <= 2;
+            my %periods;
+            for my $r (@$rows) {
+                next unless ref($r) eq 'HASH';
+                my $date = _vnstat_date($r->{date}, $period eq 'day');
+                my $start = _vnstat_uint($r->{timestamp}, 253402300799);
+                my $bytes = _vnstat_bytes($r);
+                next unless $date && defined($start) && defined($stamp) && $start <= $stamp && $bytes;
+                return undef if exists $periods{$date};
+                $periods{$date} = { %$bytes, period => $date, period_start => $start };
+            }
+            $entry->{$period} = \%periods;
+        }
+        $interfaces{$iface->{name}} = $entry;
+    }
+    return { source => 'vnstat', sampled_at => $now, interfaces => \%interfaces };
+}
+
+sub _vnstat_sample {
+    my ($now) = @_;
+    my $tool = $ENV{IPFIRE_API_VNSTAT_FILE} // '/usr/bin/vnstat';
+    return undef unless -x $tool;
+    my ($output, $ok) = _command_timeout('3', $tool, '--json', 's');
+    return undef unless $ok;
+    return _parse_vnstat($output, $now);
+}
+
+sub _vnstat_view {
+    my ($data, $now) = @_;
+    return { source => 'vnstat', sampled_at => undef, interfaces => undef }
+        unless $data && $now >= $data->{sampled_at} && $now - $data->{sampled_at} <= 90;
+    my %interfaces;
+    for my $name (keys %{$data->{interfaces}}) {
+        my $entry = $data->{interfaces}{$name};
+        my $stamp = $entry->{updated_at};
+        my $age = defined($stamp) ? $now - $stamp : undef;
+        my $stale = !defined($age) || $age < 0 || $age > VNSTAT_MAX_AGE;
+        my ($day, $month);
+        if (defined($age) && $age >= 0 && $entry->{calendar_basis}) {
+            my @clock = $entry->{calendar_basis} eq 'utc' ? gmtime($now) : localtime($now);
+            $day = $entry->{day}{strftime('%Y-%m-%d', @clock)};
+            $month = $entry->{month}{strftime('%Y-%m', @clock)};
+        }
+        # A previous period is never substituted for the current one. Inactive
+        # interfaces may have old database totals but no current day/month.
+        $interfaces{$name} = { updated_at => $stamp, age_seconds => $age,
+            stale => $stale ? JSON::PP::true : JSON::PP::false,
+            calendar_basis => $entry->{calendar_basis}, total => $entry->{total},
+            day => $day, month => $month };
+    }
+    return { source => 'vnstat', sampled_at => $data->{sampled_at}, interfaces => \%interfaces };
+}
+
+sub network_traffic_volume { return _vnstat_view($snapshot->{traffic_volume}, time()); }
 
 # Telemetry collects once a minute but normally flushes its RRD queue only
 # every five minutes. Read only the fixed IPv4 gateway dataset; no flushes.
@@ -472,6 +595,7 @@ sub poll_diagnostics {
             ipsec_routes => _routes($ip, '220'), certificates => certificate_status(),
             filesystems => _filesystems(), ipv4_addresses => _ipv4_addresses($ip),
             conntrack_breakdown => _conntrack_breakdown(time()),
+            traffic_volume => _vnstat_sample(time()),
         };
         ($data->{gateway_latency}, $data->{gateway_latency_attempt}) =
             _gateway_latency_sample($ip, $snapshot->{gateway_latency_attempt}, time(), $now);

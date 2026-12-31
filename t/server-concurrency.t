@@ -92,6 +92,7 @@ local %ENV = (%ENV,
     IPFIRE_API_DISKSTATS_FILE => "$tmp/diskstats",
     IPFIRE_API_CONNTRACK_DIRECTORY => "$tmp/conntrack",
     IPFIRE_API_CONNTRACK_TABLE_FILE => "$tmp/getconntracktable",
+    IPFIRE_API_VNSTAT_FILE => "$tmp/no-vnstat",
     IPFIRE_API_GATEWAY_RRD_FILE => "$tmp/gateway.rrd",
     IPFIRE_API_RRDTOOL_FILE => "$tmp/rrdtool",
     IPFIRE_API_TRACEPATH_TARGET_FILE => "$tmp/no-target",
@@ -850,10 +851,12 @@ my %wildcard_events;
 for (1 .. 20) {
     my $response = read_response($subscriber, 'wildcard event');
     $wildcard_events{$response->{event} // ''} = $response->{data};
-    last if keys(%wildcard_events) >= 18;
+    last if keys(%wildcard_events) >= 19;
 }
-check(join(',', sort keys %wildcard_events) eq 'addons.status,backups.list,certificates.status,dhcp.leases,network.conntrack,network.dns,network.gateway_latency,network.hosts,network.interfaces,network.neighbors,network.routes,network.traffic,network.vlans,red.status,red.traffic,services.status,system.info,updates.status',
+check(join(',', sort keys %wildcard_events) eq 'addons.status,backups.list,certificates.status,dhcp.leases,network.conntrack,network.dns,network.gateway_latency,network.hosts,network.interfaces,network.neighbors,network.routes,network.traffic,network.traffic_volume,network.vlans,red.status,red.traffic,services.status,system.info,updates.status',
     'wildcard delivers every registered monitoring event under its own name');
+check(exists($wildcard_events{'network.traffic_volume'}{interfaces}) && !defined($wildcard_events{'network.traffic_volume'}{interfaces}),
+    'unavailable vnStat database is null, not zero traffic');
 print {$subscriber} api_request('leave-all', 'events.unsubscribe', $all_topics)
     or die "Could not unsubscribe from all events";
 my $all_unsubscription;

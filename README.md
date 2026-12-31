@@ -72,6 +72,10 @@ The installer adds `/etc/logrotate.d/ipfire-api-v2`. When logrotate runs, it rot
 
 When starting `ipfire-api-daemon.pl` directly, set `IPFIRE_API_LOG_FILE` to use a file. Without it, daemon messages go to stderr. `IPFIRE_API_LOG_LEVEL` sets the minimum level (`TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR`) and defaults to `INFO`.
 
+### Net-Traffic volume
+
+`network.traffic_volume` (method and event, permission `monitoring.read`) reads stored vnStat byte counts in a bounded background query. `interfaces` is keyed by vnStat interface names, with `day`, `month`, `total`, `updated_at`, `age_seconds`, `stale`, and `calendar_basis`. Day and month identify their calendar period and vnStat period start; absent current periods are `null`, measured zeros remain zero. The database may retain removed interfaces; updates older than ten minutes are marked stale. Monthly period boundaries are those provided by vnStat. Never add PPPoE, VLAN and physical interface counters; choose the WAN interface shown as `wan_device` in `red.status`. Live counters are unchanged.
+
 ### Optional gateway latency fallback
 
 The monitoring method/event `network.gateway_latency` reads IPFire Telemetry's stored IPv4 gateway RTT, standard deviation (milliseconds) and loss (percent). The original sample and its age remain visible, even if stale; the selected RTT is null when no valid measurement is available. If a fresh sample reports 100% loss and RED is connected, a local administrator can enable an independent one-hop UDP tracepath fallback by writing a numeric IPv4 address beyond the gateway into `/etc/sysconfig/ipfire-api-v2.tracepath-target` (one line, root-managed). No target is selected by default. The route and replying first hop must match the RED gateway. Attempts are bounded and cached for five minutes; removing the file disables the fallback on the next background sample. The method and event expose the selected source and timestamp plus separate Telemetry and tracepath data. Tracepath RTT does not replace the original packet-loss value or determine RED status.
